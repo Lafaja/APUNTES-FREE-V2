@@ -2,7 +2,7 @@
 
 import * as repo from '../core/repo.js';
 import { settings, timing } from '../core/settings.js';
-import { formatDate, timeAgo, debounce } from '../core/util.js';
+import { formatDate, formatDateTime, timeAgo, debounce } from '../core/util.js';
 import { loadIfIndexed, queueIndex, indexFailed, textIndexEvents, findInPage, snippetAt, normalizeQuery } from '../core/textindex.js';
 import { h, iconEl, $, $$, clear } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
@@ -12,6 +12,28 @@ import { toast } from '../ui/toast.js';
 
 const FOLDER_COLORS = ['#3b82f6', '#0ea5e9', '#14b8a6', '#22c55e', '#84cc16', '#eab308', '#f59e0b', '#f97316', '#ef4444', '#ec4899', '#a855f7', '#6366f1', '#64748b', '#78350f'];
 export { FOLDER_COLORS };
+
+// Órdenes de la biblioteca: clave, sentido de serie y cómo se llaman los dos sentidos.
+const SORTS = {
+  name: { name: 'Nombre', short: 'Nombre', dir: 'asc', dirs: ['A → Z', 'Z → A'], key: n => n.name || '' },
+  updated: { name: 'Fecha de modificación', short: 'Modificado', dir: 'desc', dirs: ['Más antiguo primero', 'Más reciente primero'], key: n => n.updatedAt || n.createdAt || 0 },
+  created: { name: 'Fecha de creación', short: 'Creado', dir: 'desc', dirs: ['Más antiguo primero', 'Más reciente primero'], key: n => n.createdAt || 0 },
+  type: { name: 'Tipo', short: 'Tipo', dir: 'asc', dirs: ['A → Z', 'Z → A'], key: n => typeName(n) },
+  pages: { name: 'Número de páginas', short: 'Páginas', dir: 'desc', dirs: ['Menos páginas primero', 'Más páginas primero'], key: n => (n.pages || []).length }
+};
+const VIEWS = {
+  large: { name: 'Iconos grandes', short: 'Grandes', icon: 'maximize' },
+  medium: { name: 'Iconos medianos', short: 'Medianos', icon: 'grid' },
+  small: { name: 'Iconos pequeños', short: 'Pequeños', icon: 'pages' },
+  list: { name: 'Lista', short: 'Lista', icon: 'toc' },
+  details: { name: 'Detalles', short: 'Detalles', icon: 'text' }
+};
+const DETAIL_COLS = [['name', 'Nombre'], ['updated', 'Modificado'], ['created', 'Creado'], ['type', 'Tipo'], ['pages', 'Páginas']];
+
+function typeName(n) {
+  if (n.kind === 'folder') return 'Carpeta';
+  return n.source === 'pdf' ? 'PDF' : 'Apunte';
+}
 
 function norm(s) {
   return String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
@@ -88,16 +110,31 @@ export class Library {
     return out;
   }
 
+  /** Orden de la biblioteca (como el Explorador de Windows): carpetas primero, luego documentos. */
   sortNodes(list) {
-    const mode = settings.get('sort');
-    const cmp = {
-      updated: (a, b) => (b.updatedAt || 0) - (a.updatedAt || 0),
-      created: (a, b) => (b.createdAt || 0) - (a.createdAt || 0),
-      name: (a, b) => a.name.localeCompare(b.name, 'es', { numeric: true, sensitivity: 'base' })
-    }[mode] || ((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-    const folders = list.filter(n => n.kind === 'folder').sort((a, b) => a.name.localeCompare(b.name, 'es', { numeric: true, sensitivity: 'base' }));
+    const mode = SORTS[settings.get('sort')] ? settings.get('sort') : 'updated';
+    const dir = settings.get('sortDir') === 'asc' ? 1 : -1;
+    const byName = (a, b) => (a.name || '').localeCompare(b.name || '', 'es', { numeric: true, sensitivity: 'base' });
+    const key = SORTS[mode].key;
+    // Desempate siempre por nombre A→Z, para que el orden no "baile".
+    const cmp = (a, b) => {
+      const ka = key(a);
+      const kb = key(b);
+      const c = typeof ka === 'string' ? ka.localeCompare(kb, 'es', { numeric: true, sensitivity: 'base' }) : ka - kb;
+      return c * dir || byName(a, b);
+    };
+    // Las carpetas no tienen páginas ni tipo: en esos órdenes van por nombre (en el sentido elegido).
+    const folderCmp = mode === 'pages' || mode === 'type' ? (a, b) => byName(a, b) * dir : cmp;
+    const folders = list.filter(n => n.kind === 'folder').sort(folderCmp);
     const docs = list.filter(n => n.kind === 'doc').sort(cmp);
     return [...folders, ...docs];
+  }
+
+  setSort(mode, dir = null) {
+    settings.set('sort', mode);
+    settings.set('sortDir', dir || SORTS[mode].dir);
+    this.updateSortLabel();
+    this.render();
   }
 
   countIn(folderId) {
@@ -133,6 +170,7 @@ export class Library {
     $('#btn-lib-settings').addEventListener('click', () => this.app.openSettings());
     $('#btn-lib-select').addEventListener('click', () => (this.selecting ? this.exitSelect() : this.enterSelect()));
     $('#btn-lib-sort').addEventListener('click', e => this.openSortMenu(e.currentTarget));
+    $('#btn-lib-view').addEventListener('click', e => this.openViewMenu(e.currentTarget));
     $('#btn-lib-empty-trash').addEventListener('click', () => this.emptyTrash());
     $('#lib-selection-bar').addEventListener('click', e => {
       const b = e.target.closest('[data-sel]');
@@ -181,18 +219,65 @@ export class Library {
   }
 
   openSortMenu(anchor) {
-    const cur = settings.get('sort');
-    const mk = (id, label) => ({ label: `${cur === id ? '✓ ' : ''}${label}`, onClick: () => {
-      settings.set('sort', id);
-      this.updateSortLabel();
-      this.render();
-    } });
-    openMenu(anchor, [mk('updated', 'Última modificación'), mk('created', 'Fecha de creación'), mk('name', 'Nombre')]);
+    const cur = SORTS[settings.get('sort')] ? settings.get('sort') : 'updated';
+    const dir = settings.get('sortDir') === 'asc' ? 'asc' : 'desc';
+    const items = Object.entries(SORTS).map(([id, s]) => ({
+      label: `${cur === id ? '✓ ' : ''}${s.name}`,
+      onClick: () => this.setSort(id, cur === id ? dir : null)
+    }));
+    const [ascLabel, descLabel] = SORTS[cur].dirs;
+    items.push('sep',
+      { label: `${dir === 'asc' ? '✓ ' : ''}${ascLabel}`, icon: 'chevronUp', onClick: () => this.setSort(cur, 'asc') },
+      { label: `${dir === 'desc' ? '✓ ' : ''}${descLabel}`, icon: 'chevronDown', onClick: () => this.setSort(cur, 'desc') });
+    openMenu(anchor, items);
   }
 
   updateSortLabel() {
-    const labels = { updated: 'Modificado', created: 'Creado', name: 'Nombre' };
-    $('#lib-sort-label').textContent = labels[settings.get('sort')] || 'Modificado';
+    const cur = SORTS[settings.get('sort')] ? settings.get('sort') : 'updated';
+    $('#lib-sort-label').textContent = `${SORTS[cur].short} ${settings.get('sortDir') === 'asc' ? '↑' : '↓'}`;
+  }
+
+  openViewMenu(anchor) {
+    const cur = this.view();
+    openMenu(anchor, Object.entries(VIEWS).map(([id, v]) => ({
+      label: `${cur === id ? '✓ ' : ''}${v.name}`,
+      icon: v.icon,
+      onClick: () => {
+        settings.set('libView', id);
+        this.applyView();
+        this.render();
+      }
+    })));
+  }
+
+  view() {
+    const v = settings.get('libView');
+    return VIEWS[v] ? v : 'medium';
+  }
+
+  applyView() {
+    const v = this.view();
+    for (const id of Object.keys(VIEWS)) this.grid.classList.toggle(`view-${id}`, id === v);
+    $('#lib-view-label').textContent = VIEWS[v].short;
+  }
+
+  /** Cabecera de la vista «Detalles»: tocar una columna ordena por ella; otra vez, al revés. */
+  detailsHeader(sortable) {
+    const cur = settings.get('sort');
+    const dir = settings.get('sortDir') === 'asc' ? '↑' : '↓';
+    const row = h('div.lib-details-head', { role: 'presentation' });
+    for (const [id, label] of DETAIL_COLS) {
+      const b = h('button', { type: 'button', dataset: { col: id } }, label, sortable && cur === id ? h('span.sort-arrow', ` ${dir}`) : null);
+      if (sortable) {
+        b.addEventListener('click', () => {
+          if (settings.get('sort') === id) this.setSort(id, settings.get('sortDir') === 'asc' ? 'desc' : 'asc');
+          else this.setSort(id);
+        });
+      } else b.disabled = true;
+      row.appendChild(b);
+    }
+    row.appendChild(h('span.lib-details-menu'));
+    return row;
   }
 
   // ------------------------------------------------------------------
@@ -205,7 +290,9 @@ export class Library {
     this.renderBreadcrumbs();
     const inTrash = this.tab === 'trash';
     $('#btn-lib-empty-trash').hidden = !inTrash;
-    $('#btn-lib-sort').hidden = inTrash || this.tab === 'recent';
+    const sortable = !(inTrash || this.tab === 'recent');
+    $('#btn-lib-sort').hidden = !sortable;
+    this.applyView();
     document.body.classList.toggle('lib-selecting', this.selecting);
 
     let list;
@@ -236,6 +323,7 @@ export class Library {
     }
     this.empty.hidden = true;
     const frag = document.createDocumentFragment();
+    if (this.view() === 'details') frag.appendChild(this.detailsHeader(sortable));
     for (const n of list) frag.appendChild(this.card(n, { showPath: !!this.query || this.tab === 'recent' || this.tab === 'favs' }));
     this.grid.appendChild(frag);
     this.updateSelectionBar();
@@ -463,7 +551,13 @@ export class Library {
       this.openNodeMenu(n, menuBtn);
     });
     const title = h('div.card-title', { title: n.name }, n.favorite && !n.deletedAt ? h('span.fav-star', { html: FAV_STAR, title: 'Favorito' }) : null, n.name);
-    card.append(visual, h('div.card-info', h('div.card-text', title, h('div.card-meta', meta)), menuBtn));
+    // Columnas de la vista «Detalles» (ocultas en las demás vistas).
+    const cols = h('div.card-cols',
+      h('span.card-col', { dataset: { col: 'updated' } }, n.updatedAt ? formatDateTime(n.updatedAt) : '—'),
+      h('span.card-col', { dataset: { col: 'created' } }, n.createdAt ? formatDateTime(n.createdAt) : '—'),
+      h('span.card-col', { dataset: { col: 'type' } }, typeName(n)),
+      h('span.card-col', { dataset: { col: 'pages' } }, isFolder ? '' : String((n.pages || []).length)));
+    card.append(visual, h('div.card-info', h('div.card-text', title, h('div.card-meta', meta)), cols, menuBtn));
     if (this.selected.has(n.id)) card.classList.add('selected');
 
     card.addEventListener('click', e => {

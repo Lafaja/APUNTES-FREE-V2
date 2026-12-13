@@ -23,6 +23,7 @@ export const TOOL_BUTTONS = [
   { id: 'lasso', icon: 'lasso', name: 'Lazo', title: 'Lazo: seleccionar, mover y copiar' },
   { id: 'shape', icon: 'shapes', name: 'Formas', title: 'Formas (toca otra vez para ajustes)' },
   { id: 'image', icon: 'image', name: 'Imagen', title: 'Insertar imagen o foto' },
+  { id: 'chart', icon: 'chart', name: 'Gráfica', title: 'Tabla y gráfica' },
   { id: 'capture', icon: 'capture', name: 'Captura', title: 'Captura: marca una zona y pégala con el lazo' },
   { id: 'instruments', icon: 'ruler', name: 'Instrumentos', title: 'Regla, escuadra, cartabón, transportador y compás' }
 ];
@@ -232,6 +233,10 @@ export class Toolbar {
         }
         if (t.id === 'instruments') {
           this.openInstrumentsPanel(b);
+          return;
+        }
+        if (t.id === 'chart') {
+          ed.insertChart();
           return;
         }
         if (t.id === 'capture') {

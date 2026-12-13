@@ -219,6 +219,7 @@ export class Selection {
         mk('Duplicar', 'layers', () => this.duplicate()),
         mk('Color', 'palette', b => this.pickColor(b)),
         (this.cropBtn = mk('Recortar', 'crop', () => this.cropImage())),
+        (this.chartBtn = mk('Editar gráfica', 'chart', () => this.editChart())),
         mk('', 'rotate', () => this.rotateBy(90)),
         mk('Eliminar', 'trash', () => this.remove()),
         mk('', 'more', b => this.moreMenu(b))
@@ -227,7 +228,10 @@ export class Selection {
     }
     if (this.menu.parentNode !== v.el) v.el.appendChild(this.menu);
     this.menu.hidden = false;
-    this.cropBtn.hidden = !(this.sel.imageIds.size === 1 && this.sel.strokeIds.size === 0);
+    const single = this.sel.imageIds.size === 1 && this.sel.strokeIds.size === 0;
+    const isChart = single && !!this.items().images[0]?.chart;
+    this.cropBtn.hidden = !single || isChart;
+    this.chartBtn.hidden = !isChart;
     // El menú se ancla por su borde inferior (translate -100 %): se coloca encima de la selección
     // y, si no cabe, debajo; si tampoco, arriba del todo.
     const vh = v.el.clientHeight;
@@ -381,6 +385,23 @@ export class Selection {
       ops.push({ key, index: 0, removed: [...page[key]], added: next });
     }
     if (ops.length) session.commit(s.pageId, ops, { label: toFront ? 'Traer al frente' : 'Enviar al fondo', origin: s.viewer });
+    this.redraw();
+  }
+
+  /** Vuelve a abrir el editor de la tabla/gráfica seleccionada y la sustituye por la nueva. */
+  async editChart() {
+    const { images } = this.items();
+    if (images.length !== 1 || !images[0].chart) return;
+    const im = images[0];
+    this.hideMenu();
+    const next = await this.editor.chartImageFor(im.chart, { title: 'Editar tabla y gráfica', confirmLabel: 'Guardar' });
+    if (!next || !this.sel) {
+      if (this.sel) this.redraw();
+      return;
+    }
+    // Mismo ancho y misma esquina; el alto sigue la nueva proporción.
+    const h = im.w * (next.height / next.width);
+    this._commitReplace('Editar gráfica', null, x => (x.id === im.id ? { ...x, blobId: next.blobId, chart: next.chart, h, crop: undefined } : x));
     this.redraw();
   }
 

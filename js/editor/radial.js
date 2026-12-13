@@ -15,7 +15,8 @@ const TOOLS = [
   { id: 'lasso', icon: 'lasso', name: 'Lazo' },
   { id: 'shape', icon: 'shapes', name: 'Formas' },
   { id: 'image', icon: 'image', name: 'Imagen' },
-  { id: 'capture', icon: 'capture', name: 'Captura' }
+  { id: 'capture', icon: 'capture', name: 'Captura' },
+  { id: 'chart', icon: 'chart', name: 'Gráfica' }
 ];
 
 export class RadialMenu {
@@ -205,7 +206,7 @@ export class RadialMenu {
         b.appendChild(h('span.radial-badge', { style: { backgroundColor: t.color } }));
       }
       if (t.active) b.classList.add('active');
-      b._choose = () => (t.kind === 'preset' ? ed.selectPreset(t.id) : t.kind === 'kit' ? ed.selectKitTool(t.id) : t.id === 'image' ? ed.insertImage() : ed.setTool(t.id));
+      b._choose = () => (t.kind === 'preset' ? ed.selectPreset(t.id) : t.kind === 'kit' ? ed.selectKitTool(t.id) : t.id === 'image' ? ed.insertImage() : t.id === 'chart' ? ed.insertChart() : ed.setTool(t.id));
       place(b, -Math.PI / 2 + (i / tools.length) * Math.PI * 2, innerR);
       wheel.appendChild(b);
     });

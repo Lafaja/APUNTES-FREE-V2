@@ -22,6 +22,7 @@ const INFO = {
   lasso: { name: 'Lazo', icon: 'lasso' },
   shape: { name: 'Formas', icon: 'shapes' },
   image: { name: 'Imagen', icon: 'image' },
+  chart: { name: 'Tabla y gráfica', icon: 'chart', sub: 'Tabla de datos y su gráfica, editable después' },
   capture: { name: 'Captura', icon: 'capture', sub: 'Marca una zona de la página y pégala con el lazo' },
   instruments: { name: 'Regla e instrumentos', icon: 'ruler' }
 };

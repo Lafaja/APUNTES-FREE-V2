@@ -44,17 +44,17 @@ const DEFAULT_KIT = {
 // 'presets' = los bolis guardados; 'sizes'/'colors' = los 3 grosores y 5 colores del modo por herramientas.
 export const LAYOUT_ITEMS = {
   toolbar: {
-    presets: ['presets', 'eraser', 'lasso', 'shape', 'image', 'capture', 'instruments'],
-    kit: [...KIT_TYPES, 'sizes', 'colors', 'eraser', 'lasso', 'shape', 'image', 'capture', 'instruments']
+    presets: ['presets', 'eraser', 'lasso', 'shape', 'image', 'chart', 'capture', 'instruments'],
+    kit: [...KIT_TYPES, 'sizes', 'colors', 'eraser', 'lasso', 'shape', 'image', 'chart', 'capture', 'instruments']
   },
   radial: {
-    presets: ['presets', 'eraser', 'lasso', 'shape', 'image', 'capture', 'colors'],
+    presets: ['presets', 'eraser', 'lasso', 'shape', 'image', 'chart', 'capture', 'colors'],
     // 'active' = la herramienta de escritura que tengas (bolígrafo, lápiz, subrayador…); 'dashes' = tipos de línea
-    kit: ['active', 'eraser', 'lasso', 'shape', ...KIT_TYPES, 'image', 'capture', 'colors', 'sizes', 'dashes']
+    kit: ['active', 'eraser', 'lasso', 'shape', ...KIT_TYPES, 'image', 'chart', 'capture', 'colors', 'sizes', 'dashes']
   }
 };
 // Ocultos de serie (se pueden activar en Ajustes → Barra y menú → Personalizar).
-const LAYOUT_OFF = { 'radial.presets': ['image', 'capture'], 'radial.kit': [...KIT_TYPES, 'image', 'capture'] };
+const LAYOUT_OFF = { 'radial.presets': ['image', 'chart', 'capture'], 'radial.kit': [...KIT_TYPES, 'image', 'chart', 'capture'] };
 
 export function defaultLayout(place, mode) {
   const off = LAYOUT_OFF[`${place}.${mode}`] || [];
@@ -117,7 +117,9 @@ const DEFAULTS = {
   eraser: { mode: 'stroke', size: 18 },
   shape: { type: 'rect', fill: 'none', w: 2.5, color: '#0f172a', ds: 'solid' },
   defaultPaper: { ...DEFAULT_PAPER },
-  sort: 'updated',
+  sort: 'updated', // biblioteca: 'updated' | 'created' | 'name' | 'type' | 'pages'
+  sortDir: 'desc', // 'asc' | 'desc'
+  libView: 'medium', // biblioteca: 'large' | 'medium' | 'small' | 'list' | 'details'
   autoAddPages: true,
   twoFingerUndo: true,
   showZoomControls: true,

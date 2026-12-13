@@ -3,7 +3,7 @@
 // AL PUBLICAR CAMBIOS: sube VERSION (y APP_VERSION en js/core/version.js). Así la app detecta la
 // nueva versión y ofrece «Actualizar» (guardando antes todo lo pendiente).
 
-const VERSION = '2.26.0';
+const VERSION = '2.27.0';
 const PREFIX = 'tablet-studio-v2-';
 const CACHE = `${PREFIX}${VERSION}`;
 const RUNTIME = `${PREFIX}runtime`;
@@ -33,6 +33,7 @@ const PRECACHE = [
   './js/core/version.js',
   './js/core/zip.js',
   './js/dialogs/basic.js',
+  './js/dialogs/chart.js',
   './js/dialogs/crop.js',
   './js/dialogs/customize.js',
   './js/dialogs/toolhistory.js',
@@ -62,6 +63,7 @@ const PRECACHE = [
   './js/model/paper.js',
   './js/model/session.js',
   './js/model/stroke.js',
+  './js/render/chart.js',
   './js/render/images.js',
   './js/render/ink.js',
   './js/render/pdf.js',

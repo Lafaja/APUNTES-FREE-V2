@@ -52,6 +52,7 @@ export function normalizeImage(o) {
     rot: Number.isFinite(o.rot) ? o.rot : 0
   };
   if (o.crop && Number.isFinite(o.crop.w)) img.crop = { ...o.crop };
+  if (o.chart && typeof o.chart === 'object') img.chart = o.chart; // tabla/gráfica re-editable (render/chart.js)
   return img;
 }
 

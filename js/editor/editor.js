@@ -18,6 +18,8 @@ import { DocTabs } from './tabs.js';
 import { importImageFile, loadImage } from '../render/images.js';
 import { cropDialog } from '../dialogs/crop.js';
 import { updateThumbnail, renderPageImage, canvasToBlob } from '../render/thumbs.js';
+import { renderChartCanvas, chartPixelSize } from '../render/chart.js';
+import { chartDialog } from '../dialogs/chart.js';
 import { destPoint } from '../render/pdfnav.js';
 import { h, iconEl, $, clear } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
@@ -962,6 +964,54 @@ export class Editor {
     } finally {
       if (canvas) canvas.width = canvas.height = 0;
     }
+  }
+
+  /**
+   * Abre el editor de tabla/gráfica y guarda el dibujo como imagen.
+   * Devuelve { blobId, chart, width, height } (width/height en unidades lógicas) o null si se cancela.
+   */
+  async chartImageFor(initial, opts) {
+    const chart = await chartDialog(initial, opts);
+    if (!chart) return null;
+    const stop = toast('Creando la gráfica…', { duration: 0 });
+    let canvas = null;
+    try {
+      const { w, h: hh } = chartPixelSize(chart);
+      canvas = renderChartCanvas(chart, Math.min(2.5, 2400 / Math.max(w, hh)));
+      const blob = await canvasToBlob(canvas, 'image/png');
+      const { blobId } = await importImageFile(blob);
+      return { blobId, chart, width: w, height: hh };
+    } catch (err) {
+      console.error(err);
+      alertDialog(`No se pudo crear la gráfica: ${err.message || err}`);
+      return null;
+    } finally {
+      stop();
+      if (canvas) canvas.width = canvas.height = 0;
+    }
+  }
+
+  async insertChart(pane = this.activePane) {
+    if (!pane || pane.session.readOnly) return;
+    if (!pane.session.node.pages.length) {
+      toast('Añade una página primero', { type: 'info' });
+      return;
+    }
+    const r = await this.chartImageFor(null);
+    if (!r) return;
+    const s = pane.session;
+    const v = pane.viewer;
+    const index = Math.min(v.currentPage, s.node.pages.length - 1);
+    const ref = s.node.pages[index];
+    const page = await s.getPage(ref.id);
+    const vis = v.visiblePageRect(index) || { x: 0, y: 0, w: page.w, h: page.h };
+    const k = Math.min(Math.min(page.w * 0.75, vis.w * 0.85) / r.width, Math.min(page.h * 0.8, vis.h * 0.85) / r.height, 0.75);
+    const w = r.width * k;
+    const hh = r.height * k;
+    const img = { id: uid('i'), blobId: r.blobId, x: vis.x + (vis.w - w) / 2, y: vis.y + (vis.h - hh) / 2, w, h: hh, rot: 0, chart: r.chart };
+    s.addImages(ref.id, [img], { label: 'Gráfica', origin: v });
+    this.useLasso();
+    this.selection.set(v, ref.id, new Set(), new Set([img.id]));
   }
 
   insertImage() {

@@ -6,7 +6,7 @@ import { h, iconEl, clear } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { openPopover, closePopover } from '../ui/popover.js';
 import { BRUSHES, DASHES, dashPattern, drawLiveStroke } from '../render/ink.js';
-import { SHAPES } from './tools.js';
+import { SHAPES, POLY_SIDES } from './tools.js';
 import { INSTRUMENTS } from './guides.js';
 import { createColorPicker } from '../ui/colorpicker.js';
 
@@ -661,15 +661,39 @@ export class Toolbar {
     const panel = h('div.tool-panel');
     const cfg = () => settings.get('shape');
     const typeSeg = h('div.segmented');
+    const solidSeg = h('div.segmented');
+    // Lados del polígono regular: solo se ve con el polígono elegido.
+    const sidesVal = h('span.size-value', String(cfg().sides || POLY_SIDES.def));
+    const setSides = n => {
+      n = Math.min(POLY_SIDES.max, Math.max(POLY_SIDES.min, n));
+      settings.update('shape', { sides: n });
+      sidesVal.textContent = String(n);
+    };
+    const minus = h('button.btn.btn-icon.btn-sm.size-step', { type: 'button', title: 'Menos lados' }, iconEl('minus'));
+    const plus = h('button.btn.btn-icon.btn-sm.size-step', { type: 'button', title: 'Más lados' }, iconEl('plus'));
+    minus.addEventListener('click', () => setSides((cfg().sides || POLY_SIDES.def) - 1));
+    plus.addEventListener('click', () => setSides((cfg().sides || POLY_SIDES.def) + 1));
+    const quick = h('div.segmented.tight');
+    for (const n of [3, 4, 5, 6, 8, 10, 12]) {
+      const q = h('button', { type: 'button' }, String(n));
+      q.addEventListener('click', () => setSides(n));
+      quick.appendChild(q);
+    }
+    const sidesSection = h('div.panel-section', h('div.panel-label', 'Lados del polígono'), h('div.size-row', minus, sidesVal, plus), quick);
+    const showSides = () => { sidesSection.hidden = cfg().type !== 'polygon'; };
+    showSides();
     for (const s of SHAPES) {
-      const b = h('button', { type: 'button', title: s.name }, iconEl(s.icon));
+      const b = h('button', { type: 'button', title: s.name, 'aria-label': s.name }, iconEl(s.icon));
       if (cfg().type === s.id) b.classList.add('active');
       b.addEventListener('click', () => {
         settings.update('shape', { type: s.id });
-        typeSeg.querySelectorAll('button').forEach(x => x.classList.toggle('active', x === b));
+        panel.querySelectorAll('.shape-types button').forEach(x => x.classList.toggle('active', x === b));
+        showSides();
       });
-      typeSeg.appendChild(b);
+      (s.solid ? solidSeg : typeSeg).appendChild(b);
     }
+    typeSeg.classList.add('shape-types');
+    solidSeg.classList.add('shape-types');
     const fillSeg = h('div.segmented');
     for (const [f, label] of [['none', 'Sin relleno'], ['semi', 'Translúcido'], ['solid', 'Sólido']]) {
       const b = h('button', { type: 'button' }, label);
@@ -726,6 +750,8 @@ export class Toolbar {
     panel.append(
       h('h3', 'Formas'),
       h('div.panel-section', h('div.panel-label', 'Forma'), typeSeg),
+      sidesSection,
+      h('div.panel-section', h('div.panel-label', 'Cuerpos 3D'), solidSeg),
       h('div.panel-section', h('div.panel-label', 'Relleno'), fillSeg),
       h('div.panel-section', h('div.panel-label', 'Color'), grid),
       h('div.panel-section', h('div.panel-label', 'Grosor de línea'), h('div.size-row', slider, val)),

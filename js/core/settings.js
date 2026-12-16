@@ -115,7 +115,7 @@ const DEFAULTS = {
   layouts: null, // se rellena con los valores de serie en sanitize()
   favColors: [],
   eraser: { mode: 'stroke', size: 18 },
-  shape: { type: 'rect', fill: 'none', w: 2.5, color: '#0f172a', ds: 'solid' },
+  shape: { type: 'rect', fill: 'none', w: 2.5, color: '#0f172a', ds: 'solid', sides: 5 },
   defaultPaper: { ...DEFAULT_PAPER },
   sort: 'updated', // biblioteca: 'updated' | 'created' | 'name' | 'type' | 'pages'
   sortDir: 'desc', // 'asc' | 'desc'
@@ -216,6 +216,7 @@ class Settings extends Emitter {
     d.eraser = { mode: d.eraser?.mode === 'precision' ? 'precision' : 'stroke', size: Number.isFinite(d.eraser?.size) ? d.eraser.size : 18 };
     d.shape = { ...DEFAULTS.shape, ...(d.shape || {}) };
     if (!DASH_IDS.includes(d.shape.ds)) d.shape.ds = 'solid';
+    { const n = Math.round(Number(d.shape.sides)); d.shape.sides = Number.isFinite(n) ? Math.min(24, Math.max(3, n)) : 5; }
     d.defaultPaper = { ...DEFAULT_PAPER, ...(d.defaultPaper || {}) };
   }
 

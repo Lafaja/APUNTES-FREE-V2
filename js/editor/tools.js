@@ -458,8 +458,137 @@ export const SHAPES = [
   { id: 'ellipse', name: 'Elipse (desde el centro)', icon: 'ellipse' },
   { id: 'triangle', name: 'Triángulo', icon: 'triangle' },
   { id: 'star', name: 'Estrella', icon: 'star' },
-  { id: 'hexagon', name: 'Hexágono', icon: 'hexagon' }
+  { id: 'hexagon', name: 'Hexágono', icon: 'hexagon' },
+  { id: 'polygon', name: 'Polígono regular (desde el centro)', icon: 'polygon' },
+  { id: 'cube', name: 'Cubo', icon: 'cube', solid: true },
+  { id: 'box', name: 'Prisma (ortoedro)', icon: 'box3d', solid: true },
+  { id: 'cylinder', name: 'Cilindro', icon: 'cylinder', solid: true },
+  { id: 'cone', name: 'Cono', icon: 'cone', solid: true },
+  { id: 'pyramid', name: 'Pirámide', icon: 'pyramid', solid: true },
+  { id: 'sphere', name: 'Esfera (desde el centro)', icon: 'sphere', solid: true }
 ];
+
+/** Lados del polígono regular. */
+export const POLY_SIDES = { min: 3, max: 24, def: 5 };
+/** Formas que se dibujan desde el centro (se marca el centro mientras se dibuja). */
+const FROM_CENTER = new Set(['circle', 'ellipse', 'polygon', 'sphere']);
+const POLY_MAGNET = 6 * DEG; // cerca de una orientación «recta» se queda exacto
+
+function clampSides(n) {
+  n = Math.round(Number(n));
+  return Number.isFinite(n) ? Math.min(POLY_SIDES.max, Math.max(POLY_SIDES.min, n)) : POLY_SIDES.def;
+}
+
+/** Polígono regular de `n` lados: centro en a, un vértice hacia b (con imán a orientaciones rectas). */
+function polygonPoints(n, a, b) {
+  n = clampSides(n);
+  const R = Math.hypot(b.x - a.x, b.y - a.y);
+  let ang = Math.atan2(b.y - a.y, b.x - a.x);
+  const step = Math.PI / n; // vértice arriba o lado abajo, alternando
+  const snap = -Math.PI / 2 + Math.round((ang + Math.PI / 2) / step) * step;
+  if (Math.abs(ang - snap) < POLY_MAGNET) ang = snap;
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const t = ang + (i / n) * Math.PI * 2;
+    out.push(a.x + R * Math.cos(t), a.y + R * Math.sin(t), 0.5);
+  }
+  return out;
+}
+
+/** Arco de elipse (centro cx, cy) entre los ángulos t0 y t1 como lista [[x, y], ...]. */
+function arc(cx, cy, rx, ry, t0, t1) {
+  const n = Math.max(8, Math.min(90, Math.round(((rx + ry) / 4) * (Math.abs(t1 - t0) / Math.PI))));
+  const out = [];
+  for (let i = 0; i <= n; i++) {
+    const t = t0 + ((t1 - t0) * i) / n;
+    out.push([cx + rx * Math.cos(t), cy + ry * Math.sin(t)]);
+  }
+  return out;
+}
+
+/**
+ * Cuerpos 3D en perspectiva caballera (fondo hacia arriba y a la derecha).
+ * Devuelve { fills: [[x,y]...][], edges: [{ pts, closed }], hidden: [{ pts, closed }] }:
+ * caras visibles a rellenar, aristas visibles y aristas ocultas (se dibujan discontinuas).
+ */
+export function solidParts(type, a, b) {
+  const P = (x, y) => [x, y];
+  if (type === 'sphere') {
+    const R = Math.hypot(b.x - a.x, b.y - a.y);
+    const ry = R * 0.3;
+    const outline = arc(a.x, a.y, R, R, 0, Math.PI * 2);
+    outline.pop();
+    return {
+      fills: [outline],
+      edges: [{ pts: outline, closed: true }, { pts: arc(a.x, a.y, R, ry, 0, Math.PI), closed: false }],
+      hidden: [{ pts: arc(a.x, a.y, R, ry, Math.PI, Math.PI * 2), closed: false }]
+    };
+  }
+  let x0 = Math.min(a.x, b.x), x1 = Math.max(a.x, b.x);
+  let y0 = Math.min(a.y, b.y), y1 = Math.max(a.y, b.y);
+  if (type === 'cube') {
+    // Cuadrado: el lado lo marca la mayor de las dos distancias, desde el primer punto.
+    const s = Math.max(x1 - x0, y1 - y0);
+    x0 = b.x < a.x ? a.x - s : a.x;
+    y0 = b.y < a.y ? a.y - s : a.y;
+    x1 = x0 + s;
+    y1 = y0 + s;
+  }
+  const w = x1 - x0, h = y1 - y0;
+  if (type === 'cube' || type === 'box') {
+    const d = Math.min(w, h) * (type === 'cube' ? 0.35 : 0.3);
+    const FTL = P(x0, y0 + d), FTR = P(x1 - d, y0 + d), FBR = P(x1 - d, y1), FBL = P(x0, y1);
+    const BTL = P(x0 + d, y0), BTR = P(x1, y0), BBR = P(x1, y1 - d), BBL = P(x0 + d, y1 - d);
+    return {
+      fills: [[FTL, FTR, FBR, FBL], [FTL, BTL, BTR, FTR], [FTR, BTR, BBR, FBR]],
+      edges: [{ pts: [FTL, FTR, FBR, FBL], closed: true }, { pts: [FTL, BTL, BTR, BBR, FBR], closed: false }, { pts: [FTR, BTR], closed: false }],
+      hidden: [{ pts: [BTL, BBL, BBR], closed: false }, { pts: [BBL, FBL], closed: false }]
+    };
+  }
+  if (type === 'pyramid') {
+    const d = Math.min(w * 0.3, h * 0.35);
+    const FL = P(x0, y1), FR = P(x1 - d, y1), BR = P(x1, y1 - d), BL = P(x0 + d, y1 - d);
+    const A = P(x0 + w / 2, y0);
+    return {
+      fills: [[A, FL, FR], [A, FR, BR]],
+      edges: [{ pts: [A, FL, FR, BR, A], closed: false }, { pts: [A, FR], closed: false }],
+      hidden: [{ pts: [FL, BL, BR], closed: false }, { pts: [A, BL], closed: false }]
+    };
+  }
+  const cx = x0 + w / 2, rx = w / 2;
+  const ry = Math.max(1, Math.min(h * 0.18, w * 0.22));
+  if (type === 'cylinder') {
+    const ty = y0 + ry, by = y1 - ry;
+    const top = arc(cx, ty, rx, ry, 0, Math.PI * 2);
+    top.pop();
+    const front = arc(cx, by, rx, ry, 0, Math.PI);
+    return {
+      fills: [[P(x0, ty), ...arc(cx, by, rx, ry, Math.PI, 0), ...arc(cx, ty, rx, ry, 0, -Math.PI)], top],
+      edges: [{ pts: top, closed: true }, { pts: [P(x1, ty), ...front, P(x0, ty)], closed: false }],
+      hidden: [{ pts: arc(cx, by, rx, ry, Math.PI, Math.PI * 2), closed: false }]
+    };
+  }
+  if (type === 'cone') {
+    const by = y1 - ry;
+    const H = Math.max(by - y0, ry + 1);
+    // Puntos de tangencia de las generatrices con la base (desde el vértice).
+    const t0 = Math.asin(-ry / H);
+    const A = P(cx, y0);
+    const front = arc(cx, by, rx, ry, t0, Math.PI - t0);
+    return {
+      fills: [[A, ...front]],
+      edges: [{ pts: [A, ...front, A], closed: false }],
+      hidden: [{ pts: arc(cx, by, rx, ry, Math.PI - t0, Math.PI * 2 + t0), closed: false }]
+    };
+  }
+  return null;
+}
+
+const flat3 = list => {
+  const out = [];
+  for (const [x, y] of list) out.push(x, y, 0.5);
+  return out;
+};
 
 /** Genera los vértices de una forma entre dos puntos (a, b). */
 export function shapePoints(type, a, b) {
@@ -506,6 +635,9 @@ export function shapePoints(type, a, b) {
       out.push(cx + rad * Math.cos(t), cy + rad * Math.sin(t), 0.5);
     }
     closed = true;
+  } else if (type === 'polygon') {
+    out.push(...polygonPoints(settings.get('shape').sides, a, b));
+    closed = true;
   } else if (type === 'hexagon') {
     const R = Math.min(w, h) / 2;
     for (let i = 0; i < 6; i++) {
@@ -533,6 +665,7 @@ export class ShapeTool {
   /** Devuelve los trazos de la forma (el rectángulo con sombra son dos: marco + aristas gruesas). */
   build() {
     const cfg = settings.get('shape');
+    if (SHAPES.find(x => x.id === cfg.type)?.solid) return this.buildSolid(cfg);
     const { pts, closed } = shapePoints(cfg.type, this.a, this.b);
     if (!pts.length) return [];
     const extra = { sh: cfg.type === 'rect-heavy' ? 'rect' : cfg.type };
@@ -557,6 +690,33 @@ export class ShapeTool {
     return out;
   }
 
+  /** Cuerpo 3D: caras rellenas (sin borde), aristas visibles y aristas ocultas discontinuas. */
+  buildSolid(cfg) {
+    const parts = solidParts(cfg.type, this.a, this.b);
+    if (!parts) return [];
+    const out = [];
+    const ds = cfg.ds && cfg.ds !== 'solid' ? cfg.ds : null;
+    if (cfg.fill && cfg.fill !== 'none') {
+      for (const f of parts.fills) {
+        const extra = { sh: 'polygon', closed: 1, fill: cfg.fill, fc: cfg.color, ns: 1 };
+        out.push(makeStroke({ t: 'shape', c: cfg.color, w: cfg.w, pts: flat3(f), np: true, extra }));
+      }
+    }
+    // Ocultas: guiones (o puntos, si la forma ya va con guiones) y algo más finas.
+    const hiddenDs = ds === 'dash' ? 'dot' : 'dash';
+    for (const e of parts.hidden) {
+      const extra = { sh: 'polyline', ds: hiddenDs };
+      out.push(makeStroke({ t: 'shape', c: cfg.color, w: Math.max(0.5, cfg.w * 0.75), pts: flat3(e.pts), np: true, extra }));
+    }
+    for (const e of parts.edges) {
+      const extra = { sh: e.closed ? 'polygon' : 'polyline' };
+      if (e.closed) extra.closed = 1;
+      if (ds) extra.ds = ds;
+      out.push(makeStroke({ t: 'shape', c: cfg.color, w: cfg.w, pts: flat3(e.pts), np: true, extra }));
+    }
+    return out;
+  }
+
   move(points) {
     const p = points[points.length - 1];
     if (!p) return;
@@ -568,7 +728,7 @@ export class ShapeTool {
     if (list.length) withPageClip(viewer, pageIndex, c => {
       for (const s of list) drawStroke(c, s);
       // Formas desde el centro: se marca el centro mientras se dibuja.
-      if (type === 'circle' || type === 'ellipse') {
+      if (FROM_CENTER.has(type)) {
         c.beginPath();
         c.arc(this.a.x, this.a.y, 3 / viewer.zoom, 0, Math.PI * 2);
         c.fillStyle = list[0].c;

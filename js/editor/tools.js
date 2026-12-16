@@ -460,6 +460,7 @@ export const SHAPES = [
   { id: 'star', name: 'Estrella', icon: 'star' },
   { id: 'hexagon', name: 'Hexágono', icon: 'hexagon' },
   { id: 'polygon', name: 'Polígono regular (desde el centro)', icon: 'polygon' },
+  { id: 'parallelogram', name: 'Paralelogramo (tres puntos)', icon: 'parallelogram' },
   { id: 'cube', name: 'Cubo', icon: 'cube', solid: true },
   { id: 'box', name: 'Prisma (ortoedro)', icon: 'box3d', solid: true },
   { id: 'cylinder', name: 'Cilindro', icon: 'cylinder', solid: true },
@@ -649,17 +650,112 @@ export function shapePoints(type, a, b) {
   return { pts: out, closed };
 }
 
+/**
+ * Paralelogramo en tres pasos: primer punto, segundo punto (un lado) y tercer punto (el otro lado).
+ * Cada paso puede ser un toque o un arrastre (arrastrar del 1.º al 2.º hace los dos primeros a la vez).
+ * El cuarto vértice sale solo: D = A + C − B.
+ */
+const PARA_TAP_PX = 6;
+
 export class ShapeTool {
   constructor(editor) {
     this.editor = editor;
     this.modifies = true;
     this.usesPrediction = false;
+    this.para = null; // { pageId, pageIndex, viewer, pts: [A] | [A, B] }
   }
 
   begin(ctx) {
     this.ctx = ctx;
     this.a = { x: ctx.x, y: ctx.y };
     this.b = { x: ctx.x, y: ctx.y };
+    if (settings.get('shape').type === 'parallelogram') {
+      // Otra página u otro visor: se empieza de nuevo.
+      if (this.para && (this.para.pageId !== ctx.pageId || this.para.viewer !== ctx.viewer)) this.para = null;
+      this.paraDraw();
+    } else this.para = null;
+  }
+
+  /** Puntos del paralelogramo según el paso actual y el lápiz en `p`. */
+  paraPoints(p) {
+    const pts = this.para ? this.para.pts : [];
+    if (!pts.length) return [this.a, p]; // arrastre: lado A→B
+    if (pts.length === 1) return [pts[0], p];
+    const [A, B] = pts;
+    return [A, B, p, { x: A.x + p.x - B.x, y: A.y + p.y - B.y }];
+  }
+
+  /** Vista previa: lado o paralelogramo provisional y los puntos ya marcados. */
+  paraDraw(p = this.b) {
+    const { viewer, pageIndex } = this.ctx;
+    const cfg = settings.get('shape');
+    const P = this.paraPoints(p);
+    viewer.clearOverlay();
+    withPageClip(viewer, pageIndex, c => {
+      if (P.length === 4 || Math.hypot(P[1].x - P[0].x, P[1].y - P[0].y) > 0.5) {
+        const flat = [];
+        for (const q of P) flat.push(q.x, q.y, 0.5);
+        const extra = { sh: P.length === 4 ? 'polygon' : 'line' };
+        if (P.length === 4) extra.closed = 1;
+        if (cfg.ds && cfg.ds !== 'solid') extra.ds = cfg.ds;
+        drawStroke(c, makeStroke({ t: 'shape', c: cfg.color, w: cfg.w, pts: flat, np: true, extra }));
+      }
+      c.fillStyle = '#2563eb';
+      for (const q of (this.para ? this.para.pts : [this.a])) {
+        c.beginPath();
+        c.arc(q.x, q.y, 4 / viewer.zoom, 0, Math.PI * 2);
+        c.fill();
+      }
+    });
+  }
+
+  paraEnd() {
+    const { viewer, pageId, pageIndex } = this.ctx;
+    const tap = Math.hypot(this.b.x - this.a.x, this.b.y - this.a.y) * viewer.zoom < PARA_TAP_PX;
+    const pts = this.para ? this.para.pts : [];
+    const p = { x: this.b.x, y: this.b.y };
+    if (!pts.length) {
+      this.para = { pageId, pageIndex, viewer, pts: tap ? [{ ...this.a }] : [{ ...this.a }, p] };
+    } else if (pts.length === 1) {
+      if (Math.hypot(p.x - pts[0].x, p.y - pts[0].y) * viewer.zoom >= PARA_TAP_PX) pts.push(p);
+    } else {
+      const P = this.paraPoints(p);
+      const [A, B, C] = P;
+      // Tercer punto en la recta del primer lado: no hay paralelogramo, se espera otro.
+      const area = Math.abs((B.x - A.x) * (C.y - B.y) - (B.y - A.y) * (C.x - B.x));
+      if (area * viewer.zoom * viewer.zoom < 40) {
+        this.paraDraw(p);
+        return;
+      }
+      const flat = [];
+      for (const q of P) flat.push(q.x, q.y, 0.5);
+      const cfg = settings.get('shape');
+      const extra = { sh: 'polygon', closed: 1 };
+      if (cfg.fill && cfg.fill !== 'none') {
+        extra.fill = cfg.fill;
+        extra.fc = cfg.color;
+      }
+      if (cfg.ds && cfg.ds !== 'solid') extra.ds = cfg.ds;
+      this.para = null;
+      viewer.clearOverlay();
+      viewer.session.addStrokes(pageId, [makeStroke({ t: 'shape', c: cfg.color, w: cfg.w, pts: flat, np: true, extra })], { origin: viewer, label: 'Forma' });
+      return;
+    }
+    this.paraDraw(p);
+    const n = this.para.pts.length;
+    // Cada aviso solo la primera vez (luego el paso ya se ve por los puntos azules).
+    this.paraHints = this.paraHints || new Set();
+    if (!this.paraHints.has(n)) {
+      this.paraHints.add(n);
+      this.editor.toast(n === 1 ? 'Marca el segundo punto (primer lado)' : 'Marca el tercer punto (el otro lado)', 'info');
+    }
+  }
+
+  /** Quita el paralelogramo a medias (al cambiar de herramienta o de forma). */
+  reset() {
+    if (!this.para) return;
+    this.para.viewer.clearOverlay();
+    this.para = null;
   }
 
   /** Devuelve los trazos de la forma (el rectángulo con sombra son dos: marco + aristas gruesas). */
@@ -721,6 +817,10 @@ export class ShapeTool {
     const p = points[points.length - 1];
     if (!p) return;
     this.b = { x: p.x, y: p.y };
+    if (settings.get('shape').type === 'parallelogram') {
+      this.paraDraw();
+      return;
+    }
     const list = this.build();
     const { viewer, pageIndex } = this.ctx;
     viewer.clearOverlay();
@@ -739,6 +839,10 @@ export class ShapeTool {
 
   end(last) {
     if (last) this.b = { x: last.x, y: last.y };
+    if (settings.get('shape').type === 'parallelogram') {
+      this.paraEnd();
+      return;
+    }
     const { viewer, pageId } = this.ctx;
     viewer.clearOverlay();
     const size = Math.hypot(this.b.x - this.a.x, this.b.y - this.a.y) * viewer.zoom;
@@ -749,6 +853,10 @@ export class ShapeTool {
   }
 
   cancel() {
+    if (this.para) {
+      this.paraDraw(this.para.pts[this.para.pts.length - 1]);
+      return;
+    }
     if (this.ctx) this.ctx.viewer.clearOverlay();
   }
 }

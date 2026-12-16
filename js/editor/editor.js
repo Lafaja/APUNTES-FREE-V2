@@ -761,6 +761,7 @@ export class Editor {
 
   setTool(tool) {
     if (tool !== 'lasso') this.selection.clear();
+    if (tool !== 'shape') this.tools.shape.reset();
     this.tool = tool;
     closePopover();
     this.toolbar.syncActive();

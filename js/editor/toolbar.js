@@ -687,6 +687,8 @@ export class Toolbar {
       if (cfg().type === s.id) b.classList.add('active');
       b.addEventListener('click', () => {
         settings.update('shape', { type: s.id });
+        this.editor.tools.shape.reset();
+        if (s.id === 'parallelogram') this.editor.toast('Paralelogramo: marca el primer punto, el segundo y luego el otro lado', 'info');
         panel.querySelectorAll('.shape-types button').forEach(x => x.classList.toggle('active', x === b));
         showSides();
       });

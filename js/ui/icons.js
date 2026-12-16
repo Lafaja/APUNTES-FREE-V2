@@ -79,6 +79,7 @@ const P = {
   drive: '<path d="M8.5 3h7l6 10.5-3.5 6h-12L2.5 13.5z"/><path d="M8.5 3 15 14.5h6.5M15.5 3 9 14.5l-3 5M2.5 13.5H15"/>',
   hexagon: '<path d="M21 16V8l-9-5-9 5v8l9 5z"/>',
   polygon: '<path d="M12 3.5 20 9l-3 9.5H7L4 9z"/><circle cx="12" cy="12" r="1.2" class="ic-ink"/>',
+  parallelogram: '<path d="M8 6h13l-5 12H3z"/>',
   cube: '<path d="M4 8.5h11.5V20H4zM4 8.5 8.5 4H20l-4.5 4.5M20 4v11.5L15.5 20"/>',
   box3d: '<path d="M3 10h13v9H3zM3 10l4-4h14l-5 4M21 6v9l-5 4"/>',
   cylinder: '<ellipse cx="12" cy="6" rx="7" ry="2.5"/><path d="M5 6v12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5V6"/>',

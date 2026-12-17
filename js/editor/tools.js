@@ -924,6 +924,11 @@ export class CaptureTool {
       this.editor.toast('Arrastra para marcar la zona que quieres capturar', 'info');
       return;
     }
+    // Alguien espera una zona (p. ej. «Leer de la hoja» en el editor de gráficas): se la damos.
+    if (this.editor.regionPick) {
+      this.editor.finishRegionPick({ viewer, pageId, rect: r });
+      return;
+    }
     // Nitidez como la que se ve en pantalla (mínimo 2×), sin pasar de CAPTURE_MAX_SIDE.
     const dpr = Math.max(1, window.devicePixelRatio || 1);
     let scale = Math.min(4, Math.max(2, viewer.zoom * dpr));

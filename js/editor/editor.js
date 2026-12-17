@@ -20,6 +20,8 @@ import { cropDialog } from '../dialogs/crop.js';
 import { updateThumbnail, renderPageImage, canvasToBlob } from '../render/thumbs.js';
 import { renderChartCanvas, chartPixelSize } from '../render/chart.js';
 import { chartDialog } from '../dialogs/chart.js';
+import { readTableFromStrokes } from './tableread.js';
+import { strokeBBox } from '../model/stroke.js';
 import { destPoint } from '../render/pdfnav.js';
 import { h, iconEl, $, clear } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
@@ -762,6 +764,7 @@ export class Editor {
   setTool(tool) {
     if (tool !== 'lasso') this.selection.clear();
     if (tool !== 'shape') this.tools.shape.reset();
+    if (tool !== 'capture' && this.regionPick) this.finishRegionPick(null);
     this.tool = tool;
     closePopover();
     this.toolbar.syncActive();
@@ -971,8 +974,46 @@ export class Editor {
    * Abre el editor de tabla/gráfica y guarda el dibujo como imagen.
    * Devuelve { blobId, chart, width, height } (width/height en unidades lógicas) o null si se cancela.
    */
+  /** Pide al usuario que marque una zona de la página. → { viewer, pageId, rect } o null. */
+  pickRegion(message) {
+    if (this.regionPick) this.finishRegionPick(null);
+    const prev = this.tool;
+    return new Promise(resolve => {
+      this.setTool('capture');
+      this.regionPick = { resolve, prev };
+      toast(message, { type: 'info', duration: 5000 });
+    });
+  }
+
+  finishRegionPick(result) {
+    const pick = this.regionPick;
+    if (!pick) return;
+    this.regionPick = null;
+    if (this.tool === 'capture') this.setTool(pick.prev && pick.prev !== 'capture' ? pick.prev : 'pen');
+    pick.resolve(result);
+  }
+
+  /** «Leer de la hoja»: zona marcada → números escritos a mano (ver tableread.js) o null. */
+  async readTableFromPage() {
+    const r = await this.pickRegion('Marca con el dedo o el lápiz la zona donde está la tabla escrita');
+    if (!r) return null;
+    const page = r.viewer.session.getPageSync(r.pageId);
+    const { x, y, w, h: hh } = r.rect;
+    const strokes = (page ? page.strokes : []).filter(s => {
+      const b = strokeBBox(s);
+      const cx = (b.minX + b.maxX) / 2, cy = (b.minY + b.maxY) / 2;
+      return cx >= x && cx <= x + w && cy >= y && cy <= y + hh;
+    });
+    const read = strokes.length ? readTableFromStrokes(strokes) : null;
+    if (!read || !read.rows.length) {
+      toast('No he encontrado nada escrito con el lápiz en esa zona', { type: 'warn' });
+      return null;
+    }
+    return read;
+  }
+
   async chartImageFor(initial, opts) {
-    const chart = await chartDialog(initial, opts);
+    const chart = await chartDialog(initial, { ...opts, readFromPage: () => this.readTableFromPage(), cancelRead: () => this.finishRegionPick(null) });
     if (!chart) return null;
     const stop = toast('Creando la gráfica…', { duration: 0 });
     let canvas = null;

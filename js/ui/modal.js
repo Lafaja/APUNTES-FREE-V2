@@ -7,6 +7,14 @@ const stack = [];
 function onKey(e) {
   const top = stack[stack.length - 1];
   if (!top) return;
+  if (top.minimized) {
+    // Minimizado: Escape lo vuelve a abrir (no se pierde lo escrito); el resto de teclas, libres.
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      top.restore();
+    }
+    return;
+  }
   if (e.key === 'Escape' && top.dismissible) {
     e.preventDefault();
     top.close(top.cancelValue);
@@ -22,7 +30,11 @@ function onKey(e) {
  * openModal({ title, body, buttons: [{ label, value, variant, icon }], wide, dismissible, cancelValue, onOpen })
  * Devuelve { promise, close, el }.
  */
-export function openModal({ title, body, buttons = [], wide = false, xwide = false, dismissible = true, cancelValue = null, enterValue, onOpen, headerExtra } = {}) {
+/**
+ * `minimizable`: botón «Minimizar» en la cabecera. El diálogo se esconde (sin perder nada) y deja una
+ * pastilla flotante para volver; mientras, la hoja de detrás se puede mover, ampliar y mirar.
+ */
+export function openModal({ title, body, buttons = [], wide = false, xwide = false, dismissible = true, cancelValue = null, enterValue, onOpen, headerExtra, minimizable = false } = {}) {
   const root = document.getElementById('modal-root');
   let resolveFn;
   const promise = new Promise(r => { resolveFn = r; });
@@ -30,6 +42,10 @@ export function openModal({ title, body, buttons = [], wide = false, xwide = fal
   const dialog = h(`div.modal${wide ? '.wide' : ''}${xwide ? '.xwide' : ''}`, { role: 'dialog', 'aria-modal': 'true' });
   const header = h('div.modal-header', h('h2', title || ''));
   if (headerExtra) header.appendChild(headerExtra);
+  if (minimizable) {
+    const min = h('button.btn.btn-ghost.btn-sm.modal-min', { type: 'button', title: 'Minimizar para ver la hoja', on: { click: () => minimize() } }, iconEl('chevronDown'), 'Minimizar');
+    header.appendChild(min);
+  }
   if (dismissible) {
     const x = h('button.btn.btn-icon', { type: 'button', 'aria-label': 'Cerrar', on: { click: () => close(cancelValue) } }, iconEl('x'));
     header.appendChild(x);
@@ -70,7 +86,24 @@ export function openModal({ title, body, buttons = [], wide = false, xwide = fal
     backdrop._downOnBackdrop = false;
   });
   root.appendChild(backdrop);
-  const entry = { dismissible, cancelValue, enterValue, close: null };
+  const entry = { dismissible, cancelValue, enterValue, close: null, minimized: false, restore: () => restore() };
+  let pill = null;
+  function minimize() {
+    entry.minimized = true;
+    backdrop.classList.add('minimized');
+    if (document.activeElement && dialog.contains(document.activeElement)) document.activeElement.blur();
+    pill = h('button.modal-pill', { type: 'button', title: 'Volver a abrir' }, iconEl('chevronUp'), h('span', title || 'Volver'));
+    pill.addEventListener('click', restore);
+    backdrop.appendChild(pill);
+  }
+  function restore() {
+    if (!entry.minimized) return;
+    entry.minimized = false;
+    backdrop.classList.remove('minimized');
+    if (pill) pill.remove();
+    pill = null;
+    if (api.onRestore) api.onRestore();
+  }
   let closed = false;
   function close(value) {
     if (closed) return;
@@ -87,7 +120,8 @@ export function openModal({ title, body, buttons = [], wide = false, xwide = fal
   if (onOpen) onOpen({ dialog, body: bodyEl, footer, close });
   const autofocus = dialog.querySelector('[autofocus]');
   if (autofocus) setTimeout(() => autofocus.focus(), 30);
-  return { promise, close, el: dialog, body: bodyEl, footer };
+  const api = { promise, close, el: dialog, body: bodyEl, footer, minimize, restore, onRestore: null };
+  return api;
 }
 
 export function isModalOpen() {

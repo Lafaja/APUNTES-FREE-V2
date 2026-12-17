@@ -29,6 +29,8 @@ export function defaultChart() {
       ['Abr', '8', '6']
     ],
     colors: [],
+    xCol: 0, // columna de la tabla que va en el eje X (categorías o valores X)
+    yCols: null, // columnas que se dibujan (eje Y); null = todas menos la del eje X
     x: { min: '', max: '', step: '' },
     y: { min: '', max: '', step: '' },
     grid: true,
@@ -57,6 +59,11 @@ export function normalizeChart(c) {
     out.table = rows.map(r => Array.from({ length: cols }, (_, i) => str(r[i], 80)));
     if (out.table.length < 2) out.table.push(Array.from({ length: cols }, () => ''));
   }
+  const nCols = out.table[0].length;
+  out.xCol = Number.isInteger(c.xCol) && c.xCol >= 0 && c.xCol < nCols ? c.xCol : 0;
+  out.yCols = Array.isArray(c.yCols)
+    ? [...new Set(c.yCols.filter(j => Number.isInteger(j) && j >= 0 && j < nCols && j !== out.xCol))].sort((a, b) => a - b)
+    : null;
   out.colors = Array.isArray(c.colors) ? c.colors.slice(0, 40).map(x => (/^#[0-9a-f]{3,8}$/i.test(x) ? x : '')) : [];
   for (const ax of ['x', 'y']) {
     const a = c[ax] && typeof c[ax] === 'object' ? c[ax] : {};
@@ -88,17 +95,31 @@ export function seriesColor(chart, i) {
   return chart.colors[i] || CHART_COLORS[i % CHART_COLORS.length];
 }
 
-/** Series: [{ name, values:[número|null] }] y categorías (primera columna). */
+/** Hueco de color de la columna j (la 1.ª columna usa el 20, fuera de las series de siempre). */
+export function colorSlot(j) {
+  return j === 0 ? 20 : j - 1;
+}
+
+/** Columnas que se dibujan en el eje Y (índices de la tabla). */
+export function plottedCols(chart) {
+  const n = chart.table[0].length;
+  const all = [];
+  for (let j = 0; j < n; j++) if (j !== chart.xCol) all.push(j);
+  return Array.isArray(chart.yCols) ? all.filter(j => chart.yCols.includes(j)) : all;
+}
+
+/** Series: [{ name, values:[número|null] }] y categorías (columna del eje X). */
 function readData(chart) {
   const [head, ...rows] = chart.table;
   const body = rows.filter(r => r.some(c => String(c).trim() !== ''));
-  const cats = body.map(r => r[0]);
+  const xc = chart.xCol || 0;
+  const cats = body.map(r => r[xc]);
   const series = [];
-  for (let j = 1; j < head.length; j++) {
+  for (const j of plottedCols(chart)) {
     const values = body.map(r => parseNum(r[j]));
-    if (values.some(v => v != null) || String(head[j]).trim()) series.push({ name: head[j] || `Serie ${j}`, col: j - 1, values });
+    if (values.some(v => v != null) || String(head[j]).trim()) series.push({ name: head[j] || `Serie ${j}`, col: colorSlot(j), values });
   }
-  return { cats, series, xs: body.map(r => parseNum(r[0])) };
+  return { cats, series, xs: body.map(r => parseNum(r[xc])) };
 }
 
 /** Escala «bonita» (pasos 1, 2, 5 × 10ⁿ) o la que haya puesto el usuario. */
@@ -174,6 +195,7 @@ function drawTable(ctx, chart, x0, y0, w) {
   const pad = 16;
   const rowH = 30;
   const cw = (w - pad * 2) / cols;
+  const plotted = new Set(plottedCols(chart));
   ctx.save();
   ctx.translate(x0, y0 + 12);
   ctx.textBaseline = 'middle';
@@ -188,9 +210,10 @@ function drawTable(ctx, chart, x0, y0, w) {
     }
     for (let j = 0; j < cols; j++) {
       const v = rows[i][j];
-      const num = i > 0 && j > 0 && parseNum(v) != null;
-      ctx.font = `${i === 0 || j === 0 ? 700 : 400} 15px ${FONT}`;
-      ctx.fillStyle = i === 0 && j > 0 ? seriesColor(chart, j - 1) : '#0f172a';
+      const isX = j === chart.xCol;
+      const num = i > 0 && !isX && parseNum(v) != null;
+      ctx.font = `${i === 0 || isX ? 700 : 400} 15px ${FONT}`;
+      ctx.fillStyle = i === 0 && plotted.has(j) ? seriesColor(chart, colorSlot(j)) : '#0f172a';
       const txt = textFit(ctx, num ? fmtNum(parseNum(v)) : v, cw - 12);
       ctx.textAlign = num ? 'right' : 'left';
       ctx.fillText(txt, num ? pad + (j + 1) * cw - 6 : pad + j * cw + 6, y + rowH / 2);

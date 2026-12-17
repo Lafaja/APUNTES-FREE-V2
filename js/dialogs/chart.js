@@ -27,6 +27,8 @@ export function chartDialog(initial = null, { title = 'Tabla y gráfica', confir
   readBar.hidden = true;
   let lastRead = null;
   let m = null;
+  const xyHint = h('p.chart-xy-hint', 'Cada fila es un punto: pon su valor en el eje X y en el eje Y. Arriba de cada columna eliges qué eje es.');
+  xyHint.hidden = chart.type !== 'scatter';
 
   let timer = 0;
   const refresh = () => {
@@ -40,6 +42,7 @@ export function chartDialog(initial = null, { title = 'Tabla y gráfica', confir
     preview.getContext('2d').drawImage(c, 0, 0);
     c.width = c.height = 0;
     xAxisRow.hidden = chart.type !== 'scatter';
+    if (xyHint) xyHint.hidden = chart.type !== 'scatter';
     pointsRow.hidden = chart.type !== 'line';
     joinRow.hidden = chart.type !== 'scatter';
   };
@@ -50,13 +53,55 @@ export function chartDialog(initial = null, { title = 'Tabla y gráfica', confir
     const cols = t[0].length;
     const plotted = new Set(plottedCols(chart));
     const table = h('table.chart-table');
+    // Fila de papeles: qué es cada columna (eje X, eje Y o no se dibuja). Se cambia aquí mismo.
+    const isXY = chart.type === 'scatter';
+    const isPie = chart.type === 'pie';
+    const roleRow = h('tr.chart-roles');
+    for (let j = 0; j < cols; j++) {
+      const role = j === chart.xCol ? 'x' : plotted.has(j) ? 'y' : 'off';
+      const sel = h('select.chart-role', { 'aria-label': `Qué es la columna ${j + 1}` });
+      const opts = [
+        ['x', isXY ? 'Eje X (horizontal)' : isPie ? 'Nombres' : 'Categorías (eje X)'],
+        ['y', isXY ? 'Eje Y (vertical)' : isPie ? 'Valores' : 'Serie (eje Y)'],
+        ['off', 'No se dibuja']
+      ];
+      for (const [id, name] of opts) {
+        const o = h('option', { value: id }, name);
+        if (id === role) o.selected = true;
+        sel.appendChild(o);
+      }
+      sel.classList.add(`is-${role}`);
+      sel.addEventListener('change', () => {
+        const on = new Set(plottedCols(chart));
+        if (sel.value === 'x') {
+          on.delete(j);
+          if (chart.xCol !== j && role === 'x') on.add(chart.xCol);
+          chart.xCol = j;
+        } else {
+          if (role === 'x') {
+            // Quitar el eje X de esta columna: pasa a la primera otra columna.
+            chart.xCol = j === 0 ? 1 : 0;
+            on.delete(chart.xCol);
+          }
+          if (sel.value === 'y') on.add(j);
+          else on.delete(j);
+        }
+        chart.yCols = [...on].filter(k => k !== chart.xCol).sort((a, b) => a - b);
+        renderTable();
+        refresh();
+      });
+      roleRow.appendChild(h('td.chart-role-cell', sel));
+    }
+    table.appendChild(roleRow);
     t.forEach((row, i) => {
       const tr = h('tr');
       row.forEach((val, j) => {
         const input = h('input', {
           type: 'text',
           value: val,
-          placeholder: i === 0 ? (j === chart.xCol ? (chart.type === 'scatter' ? 'X' : 'Categoría') : `Serie ${j}`) : '',
+          placeholder: i === 0
+            ? (chart.type === 'scatter' ? (j === chart.xCol ? 'Nombre del eje X' : 'Nombre del eje Y') : j === chart.xCol ? 'Categoría' : `Serie ${j}`)
+            : chart.type === 'scatter' ? (j === chart.xCol ? 'x' : plotted.has(j) ? 'y' : '') : '',
           'aria-label': `Fila ${i + 1}, columna ${j + 1}`,
           autocomplete: 'off',
           spellcheck: 'false'
@@ -103,7 +148,7 @@ export function chartDialog(initial = null, { title = 'Tabla y gráfica', confir
         if (chart.xCol >= cols - 1) chart.xCol = 0;
         if (Array.isArray(chart.yCols)) chart.yCols = chart.yCols.filter(j => j < cols - 1 && j !== chart.xCol);
       }, cols <= 2));
-    tableWrap.replaceChildren(readBar, h('div.chart-table-scroll', table), tools,
+    tableWrap.replaceChildren(readBar, xyHint, h('div.chart-table-scroll', table), tools,
       h('p.chart-hint', 'La columna marcada en azul es el eje X; las grises no se dibujan (elígelas en «Ejes»). Se puede pegar una tabla copiada de Excel.'));
     renderAxes();
   };
@@ -190,11 +235,11 @@ export function chartDialog(initial = null, { title = 'Tabla y gráfica', confir
       h('div.chart-axis-block',
         h('div.chart-axis-title', isPie ? 'Nombres de las porciones' : chart.type === 'hbar' ? 'Eje de categorías (vertical)' : 'Eje X (horizontal)'),
         h('label.chart-field', h('span', 'Columna de la tabla'), sel),
-        isPie ? '' : h('label.chart-field', h('span', 'Qué representa (p. ej. Tiempo (s))'), axisName('xLabel', 'Sin nombre'))),
+        isPie ? '' : h('label.chart-field', h('span', 'Qué representa (p. ej. Deformación (%))'), axisName('xLabel', 'Sin nombre'))),
       h('div.chart-axis-block',
         h('div.chart-axis-title', isPie ? 'Valores' : chart.type === 'hbar' ? 'Eje de valores (horizontal)' : 'Eje Y (vertical)'),
         h('div.chart-field', h('span', isPie ? 'Columna que se reparte (la primera marcada)' : 'Columnas que se dibujan'), picks),
-        isPie ? '' : h('label.chart-field', h('span', 'Qué representa (p. ej. Temperatura (°C))'), axisName('yLabel', 'Sin nombre'))));
+        isPie ? '' : h('label.chart-field', h('span', 'Qué representa (p. ej. Tensión (MPa))'), axisName('yLabel', 'Sin nombre'))));
   };
 
   const cellInput = (i, j) => tableWrap.querySelectorAll('tr')[i]?.querySelectorAll('input[type=text]')[j];
@@ -281,7 +326,19 @@ export function chartDialog(initial = null, { title = 'Tabla y gráfica', confir
   };
 
   const options = h('div.chart-options',
-    h('div.chart-field', h('span', 'Tipo'), segmented(CHART_TYPES, () => chart.type, v => (chart.type = v))),
+    h('div.chart-field', h('span', 'Tipo'), segmented(CHART_TYPES, () => chart.type, v => {
+      chart.type = v;
+      // Puntos X‑Y con la tabla de ejemplo (meses): se cambia por una tabla de dos valores por punto.
+      if (v === 'scatter' && JSON.stringify(chart.table) === JSON.stringify(defaultChart().table)) {
+        chart.table = [['', ''], ...Array.from({ length: 6 }, () => ['', ''])];
+        chart.xCol = 0;
+        chart.yCols = null;
+        chart.colors = [];
+        chart.joinPoints = true;
+        const join = joinRow.querySelector('input');
+        if (join) join.checked = true;
+      }
+    })),
     h('div.chart-field', h('span', 'Mostrar en la hoja'), segmented([{ id: 'chart', name: 'Gráfica' }, { id: 'table', name: 'Tabla' }, { id: 'both', name: 'Las dos' }], () => chart.show, v => (chart.show = v))),
     h('div.chart-field', h('span', 'Forma'), segmented([{ id: 'wide', name: 'Ancha' }, { id: 'square', name: 'Cuadrada' }, { id: 'tall', name: 'Alta' }], () => chart.size, v => (chart.size = v))),
     text('Título', () => chart.title, v => (chart.title = v), 'Sin título'),

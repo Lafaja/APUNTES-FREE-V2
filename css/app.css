@@ -1163,6 +1163,13 @@ textarea.text-area { height: auto; min-height: 140px; padding: 10px 12px; resize
 .chart-table th .chart-color { width: 22px; height: 22px; border: 0; padding: 0; margin: 0 0 0 6px; vertical-align: middle; background: none; cursor: pointer; }
 .chart-table th:has(.chart-color) input[type="text"] { width: calc(100% - 30px); }
 .chart-table-tools { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.chart-roles td { border: 0; padding: 0 0 4px; background: transparent; }
+.chart-role { width: 100%; font: inherit; font-size: 12.5px; font-weight: 700; padding: 5px 6px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text-2); }
+.chart-role.is-x { background: var(--accent); border-color: var(--accent); color: #fff; }
+.chart-role.is-y { color: var(--text); border-color: var(--accent); }
+.chart-role.is-off { color: var(--text-3); }
+.chart-xy-hint { font-size: 13px; color: var(--text-2); margin: 0 0 8px; }
+.chart-xy-hint[hidden] { display: none; }
 .chart-read-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 8px 12px; margin-bottom: 8px; border-radius: 10px; background: var(--accent-soft); }
 .chart-read-bar[hidden] { display: none; }
 .chart-read-msg { flex: 1 1 220px; font-size: 13.5px; font-weight: 600; color: var(--text); }

@@ -6,7 +6,7 @@ export const CHART_TYPES = [
   { id: 'bar', name: 'Columnas' },
   { id: 'hbar', name: 'Barras' },
   { id: 'line', name: 'Líneas' },
-  { id: 'scatter', name: 'Dispersión XY' },
+  { id: 'scatter', name: 'Puntos X‑Y' },
   { id: 'pie', name: 'Circular' }
 ];
 export const CHART_COLORS = ['#2563eb', '#dc2626', '#16a34a', '#f59e0b', '#7c3aed', '#0891b2', '#db2777', '#65a30d', '#475569', '#ea580c'];
@@ -115,9 +115,12 @@ function readData(chart) {
   const xc = chart.xCol || 0;
   const cats = body.map(r => r[xc]);
   const series = [];
-  for (const j of plottedCols(chart)) {
+  const cols = plottedCols(chart);
+  for (const j of cols) {
     const values = body.map(r => parseNum(r[j]));
-    if (values.some(v => v != null) || String(head[j]).trim()) series.push({ name: head[j] || `Serie ${j}`, col: colorSlot(j), values });
+    // Sin nombre en la columna: si es la única, el nombre del eje Y; si no, «Serie n».
+    const name = String(head[j]).trim() || (cols.length === 1 && chart.yLabel.trim()) || `Serie ${j}`;
+    if (values.some(v => v != null) || String(head[j]).trim()) series.push({ name, col: colorSlot(j), values });
   }
   return { cats, series, xs: body.map(r => parseNum(r[xc])) };
 }
@@ -320,6 +323,11 @@ function drawPie(ctx, chart, cats, series, x, y, w, h) {
 function drawAxes(ctx, chart, cats, series, xs, top, W, H) {
   const horizontal = chart.type === 'hbar';
   const isXY = chart.type === 'scatter';
+  // Puntos X‑Y sin nombre de eje escrito: el nombre de la columna (p. ej. «Deformación (%)»).
+  const head = chart.table[0];
+  const ys = plottedCols(chart);
+  const xLab = chart.xLabel.trim() || (isXY ? String(head[chart.xCol] || '').trim() : '');
+  const yLab = chart.yLabel.trim() || (isXY && ys.length === 1 ? String(head[ys[0]] || '').trim() : '');
   const vals = series.flatMap(s => s.values).filter(v => v != null);
   const vs = scale(chart.y, Math.min(...vals), Math.max(...vals), chart.type === 'bar' || chart.type === 'hbar');
   const xVals = xs.filter(v => v != null);
@@ -328,9 +336,9 @@ function drawAxes(ctx, chart, cats, series, xs, top, W, H) {
   ctx.font = `400 13px ${FONT}`;
   const valueLabelW = Math.max(...vs.ticks.map(t => ctx.measureText(fmtNum(t)).width), 10);
   const catLabelW = horizontal ? Math.min(140, Math.max(10, ...cats.map(c => ctx.measureText(String(c)).width))) : 0;
-  const left = 16 + (chart.yLabel.trim() ? 26 : 0) + (horizontal ? catLabelW : valueLabelW) + 10;
+  const left = 16 + (yLab ? 26 : 0) + (horizontal ? catLabelW : valueLabelW) + 10;
   const right = W - 24;
-  const bottom = H - 16 - (chart.xLabel.trim() ? 26 : 0) - 24;
+  const bottom = H - 16 - (xLab ? 26 : 0) - 24;
   const plotW = Math.max(10, right - left);
   const plotH = Math.max(10, bottom - top);
 
@@ -389,12 +397,12 @@ function drawAxes(ctx, chart, cats, series, xs, top, W, H) {
   ctx.font = `600 14px ${FONT}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
-  if (chart.xLabel.trim()) ctx.fillText(textFit(ctx, chart.xLabel, plotW), left + plotW / 2, H - 14);
-  if (chart.yLabel.trim()) {
+  if (xLab) ctx.fillText(textFit(ctx, xLab, plotW), left + plotW / 2, H - 14);
+  if (yLab) {
     ctx.save();
     ctx.translate(30, top + plotH / 2);
     ctx.rotate(-Math.PI / 2);
-    ctx.fillText(textFit(ctx, chart.yLabel, plotH), 0, -4);
+    ctx.fillText(textFit(ctx, yLab, plotH), 0, -4);
     ctx.restore();
   }
 

@@ -103,11 +103,6 @@ export function chartDialog(initial = null, { title = 'Tabla y gráfica', confir
         if (chart.xCol >= cols - 1) chart.xCol = 0;
         if (Array.isArray(chart.yCols)) chart.yCols = chart.yCols.filter(j => j < cols - 1 && j !== chart.xCol);
       }, cols <= 2));
-    if (readFromPage) {
-      const rb = h('button.btn.btn-sm.btn-ghost.chart-read-btn', { type: 'button', title: 'Marca en la hoja la tabla que has escrito a mano y se rellenan los números' }, iconEl('capture'), 'Leer de la hoja');
-      rb.addEventListener('click', readPage);
-      tools.prepend(rb);
-    }
     tableWrap.replaceChildren(readBar, h('div.chart-table-scroll', table), tools,
       h('p.chart-hint', 'La columna marcada en azul es el eje X; las grises no se dibujan (elígelas en «Ejes»). Se puede pegar una tabla copiada de Excel.'));
     renderAxes();
@@ -301,9 +296,16 @@ export function chartDialog(initial = null, { title = 'Tabla y gráfica', confir
       check(joinRow, 'Unir los puntos', 'joinPoints'))
   );
 
+  // «Datos» con el botón «Leer de la hoja» al lado, bien a la vista.
+  const dataHead = h('div.chart-data-head', h('h3', 'Datos'));
+  if (readFromPage) {
+    const rb = h('button.btn.btn-sm.btn-primary.chart-read-btn', { type: 'button', title: 'Marca en la hoja la tabla que has escrito a mano y se rellenan los números' }, iconEl('capture'), 'Leer de la hoja');
+    rb.addEventListener('click', readPage);
+    dataHead.appendChild(rb);
+  }
   renderTable();
   const body = h('div.chart-dialog',
-    h('div.chart-left', h('div.chart-preview-box', preview), h('h3', 'Datos'), tableWrap),
+    h('div.chart-left', h('div.chart-preview-box', preview), dataHead, tableWrap),
     h('div.chart-right', options));
 
   const result = () => normalizeChart(chart);

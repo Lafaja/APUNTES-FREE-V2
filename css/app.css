@@ -1166,7 +1166,9 @@ textarea.text-area { height: auto; min-height: 140px; padding: 10px 12px; resize
 .chart-read-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 8px 12px; margin-bottom: 8px; border-radius: 10px; background: var(--accent-soft); }
 .chart-read-bar[hidden] { display: none; }
 .chart-read-msg { flex: 1 1 220px; font-size: 13.5px; font-weight: 600; color: var(--text); }
-.chart-read-btn { color: var(--accent); font-weight: 700; }
+.chart-data-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.chart-data-head h3 { margin: 0; }
+.chart-read-btn { font-weight: 700; }
 .chart-hint { font-size: 12.5px; color: var(--text-3); margin: 6px 0 0; }
 .chart-preview-box { border: 1px solid var(--border); border-radius: 10px; background: #fff; padding: 6px; margin-bottom: 12px; }
 .chart-preview { display: block; width: 100%; height: auto; max-height: 38vh; object-fit: contain; }

@@ -1142,9 +1142,6 @@ textarea.text-area { height: auto; min-height: 140px; padding: 10px 12px; resize
 .chart-dialog { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 18px; align-items: start; }
 .chart-right { max-height: 76vh; overflow: auto; padding-right: 4px; }
 .chart-section h3 { margin-top: 4px; }
-.chart-axes { display: flex; flex-direction: column; gap: 12px; }
-.chart-axis-block { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); }
-.chart-dot { display: inline-block; width: 12px; height: 12px; border-radius: 3px; flex: none; }
 .chart-table th.is-x, .chart-table td.is-x { background: var(--accent-soft); }
 .chart-table th.is-off input[type="text"], .chart-table td.is-off input[type="text"] { color: var(--text-3); }
 .chart-dialog h3 { margin: 0 0 8px; font-size: 14px; color: var(--text-2); }
@@ -1160,14 +1157,17 @@ textarea.text-area { height: auto; min-height: 140px; padding: 10px 12px; resize
 .chart-table .first-col input[type="text"] { font-weight: 600; }
 .chart-table input[type="text"]:focus { background: var(--accent-soft); }
 .chart-table th { display: table-cell; }
-.chart-table th .chart-color { width: 22px; height: 22px; border: 0; padding: 0; margin: 0 0 0 6px; vertical-align: middle; background: none; cursor: pointer; }
-.chart-table th:has(.chart-color) input[type="text"] { width: calc(100% - 30px); }
 .chart-table-tools { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
-.chart-roles td { border: 0; padding: 0 0 4px; background: transparent; }
-.chart-role { width: 100%; font: inherit; font-size: 12.5px; font-weight: 700; padding: 5px 6px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text-2); }
-.chart-role.is-x { background: var(--accent); border-color: var(--accent); color: #fff; }
-.chart-role.is-y { color: var(--text); border-color: var(--accent); }
-.chart-role.is-off { color: var(--text-3); }
+.chart-col-name { display: flex; flex-direction: column; padding: 6px 8px; font-size: 13px; color: var(--text); }
+.chart-col-name small { font-weight: 500; color: var(--text-3); }
+.chart-col-tag { padding: 6px 8px 0; font-size: 11.5px; font-weight: 800; letter-spacing: 0.02em; text-transform: uppercase; color: var(--accent); }
+.chart-table th.is-off .chart-col-tag { color: var(--text-3); }
+.chart-table th { vertical-align: top; }
+.chart-color-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.chart-swatches { display: flex; gap: 6px; flex-wrap: wrap; }
+.chart-swatches .swatch { width: 26px; height: 26px; }
+.chart-color { width: 34px; height: 30px; border: 0; padding: 0; background: none; cursor: pointer; }
+.chart-field[hidden] { display: none; }
 .chart-xy-hint { font-size: 13px; color: var(--text-2); margin: 0 0 8px; }
 .chart-xy-hint[hidden] { display: none; }
 .chart-read-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 8px 12px; margin-bottom: 8px; border-radius: 10px; background: var(--accent-soft); }

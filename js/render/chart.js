@@ -3,10 +3,9 @@
 // cualquier imagen, y al tocar «Editar gráfica» se vuelve a abrir el editor con los datos.
 
 export const CHART_TYPES = [
+  { id: 'scatter', name: 'Puntos X‑Y' },
   { id: 'bar', name: 'Columnas' },
   { id: 'hbar', name: 'Barras' },
-  { id: 'line', name: 'Líneas' },
-  { id: 'scatter', name: 'Puntos X‑Y' },
   { id: 'pie', name: 'Circular' }
 ];
 export const CHART_COLORS = ['#2563eb', '#dc2626', '#16a34a', '#f59e0b', '#7c3aed', '#0891b2', '#db2777', '#65a30d', '#475569', '#ea580c'];
@@ -14,62 +13,89 @@ export const CHART_SIZES = { wide: [800, 500], square: [600, 600], tall: [560, 7
 
 const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 
+// La tabla es siempre de tres columnas: nombre del punto (opcional) · valor en el eje X · valor en el
+// eje Y. La primera fila guarda los títulos (['Nombre', título del eje X, título del eje Y]).
+export const COL_NAME = 0;
+export const COL_X = 1;
+export const COL_Y = 2;
+
 export function defaultChart() {
   return {
-    v: 1,
-    type: 'bar',
-    title: 'Título de la gráfica',
+    v: 2,
+    type: 'scatter',
+    title: '',
     xLabel: '',
     yLabel: '',
     table: [
-      ['', 'Serie 1', 'Serie 2'],
-      ['Ene', '4', '3'],
-      ['Feb', '6', '5'],
-      ['Mar', '5', '7'],
-      ['Abr', '8', '6']
+      ['Nombre', '', ''],
+      ['', '0', '0'],
+      ['', '1', '2'],
+      ['', '2', '3'],
+      ['', '3', '5'],
+      ['', '4', '4']
     ],
     colors: [],
-    xCol: 0, // columna de la tabla que va en el eje X (categorías o valores X)
-    yCols: null, // columnas que se dibujan (eje Y); null = todas menos la del eje X
     x: { min: '', max: '', step: '' },
     y: { min: '', max: '', step: '' },
     grid: true,
-    legend: true,
+    legend: false, // solo en Circular
     values: false,
-    points: true, // líneas y XY: marcar los puntos
-    joinPoints: false, // XY: unir los puntos con una línea
+    points: true, // marcar los puntos
+    joinPoints: true, // unir los puntos con una línea (en el orden de la tabla)
+    labels: true, // escribir el nombre de cada punto a su lado
     show: 'chart', // 'chart' | 'table' | 'both'
     size: 'wide'
   };
+}
+
+const str = (v, max = 200) => (v == null ? '' : String(v).slice(0, max));
+
+/** Gráficas de antes (v1: una columna de nombres y varias series) → tabla de tres columnas. */
+function migrateV1(c) {
+  const rows = Array.isArray(c.table) ? c.table.filter(Array.isArray) : [];
+  if (!rows.length) return null;
+  const head = rows[0];
+  const n = Math.max(...rows.map(r => r.length));
+  const xc = Number.isInteger(c.xCol) && c.xCol < n ? c.xCol : 0;
+  let yc = Array.isArray(c.yCols) && c.yCols.length ? c.yCols[0] : -1;
+  if (!(yc >= 0 && yc < n && yc !== xc)) yc = xc === 0 ? 1 : 0;
+  const type = c.type === 'line' ? 'scatter' : c.type;
+  const xy = c.type === 'scatter';
+  const body = rows.slice(1).map((r, i) => {
+    if (xy) return ['', str(r[xc], 80), str(r[yc], 80)];
+    if (c.type === 'line') return [str(r[xc], 80), String(i + 1), str(r[yc], 80)];
+    return [str(r[xc], 80), '', str(r[yc], 80)];
+  });
+  const xLabel = str(c.xLabel) || (xy ? str(head[xc]) : '');
+  const yLabel = str(c.yLabel) || (head.length > 2 ? '' : str(head[yc]));
+  return { type, xLabel, yLabel, table: [['Nombre', xLabel, yLabel], ...body], colors: [Array.isArray(c.colors) ? c.colors[yc === 0 ? 20 : yc - 1] || '' : ''], joinPoints: c.type === 'line' ? true : !!c.joinPoints };
 }
 
 /** Datos guardados (posiblemente viejos o dañados) → gráfica válida. Nunca lanza. */
 export function normalizeChart(c) {
   const d = defaultChart();
   if (!c || typeof c !== 'object') return d;
-  const str = (v, max = 200) => (v == null ? '' : String(v).slice(0, max));
+  if (c.v !== 2) {
+    const m = migrateV1(c);
+    c = m ? { ...c, ...m, v: 2 } : { ...c, v: 2, table: d.table };
+  }
   const out = { ...d };
   out.type = CHART_TYPES.some(t => t.id === c.type) ? c.type : d.type;
   out.title = str(c.title);
   out.xLabel = str(c.xLabel);
   out.yLabel = str(c.yLabel);
-  if (Array.isArray(c.table) && c.table.length) {
+  if (Array.isArray(c.table) && c.table.length > 1) {
     const rows = c.table.slice(0, 101).filter(Array.isArray);
-    const cols = Math.max(2, Math.min(21, ...rows.map(r => r.length)));
-    out.table = rows.map(r => Array.from({ length: cols }, (_, i) => str(r[i], 80)));
-    if (out.table.length < 2) out.table.push(Array.from({ length: cols }, () => ''));
+    out.table = rows.map(r => [0, 1, 2].map(i => str(r[i], 80)));
   }
-  const nCols = out.table[0].length;
-  out.xCol = Number.isInteger(c.xCol) && c.xCol >= 0 && c.xCol < nCols ? c.xCol : 0;
-  out.yCols = Array.isArray(c.yCols)
-    ? [...new Set(c.yCols.filter(j => Number.isInteger(j) && j >= 0 && j < nCols && j !== out.xCol))].sort((a, b) => a - b)
-    : null;
-  out.colors = Array.isArray(c.colors) ? c.colors.slice(0, 40).map(x => (/^#[0-9a-f]{3,8}$/i.test(x) ? x : '')) : [];
+  out.table[0] = ['Nombre', out.xLabel, out.yLabel];
+  if (out.table.length < 2) out.table.push(['', '', '']);
+  out.colors = Array.isArray(c.colors) ? c.colors.slice(0, 4).map(x => (/^#[0-9a-f]{3,8}$/i.test(x) ? x : '')) : [];
   for (const ax of ['x', 'y']) {
     const a = c[ax] && typeof c[ax] === 'object' ? c[ax] : {};
     out[ax] = { min: str(a.min, 20), max: str(a.max, 20), step: str(a.step, 20) };
   }
-  for (const k of ['grid', 'legend', 'values', 'points', 'joinPoints']) out[k] = typeof c[k] === 'boolean' ? c[k] : d[k];
+  for (const k of ['grid', 'legend', 'values', 'points', 'joinPoints', 'labels']) out[k] = typeof c[k] === 'boolean' ? c[k] : d[k];
   out.show = ['chart', 'table', 'both'].includes(c.show) ? c.show : d.show;
   out.size = CHART_SIZES[c.size] ? c.size : d.size;
   return out;
@@ -91,38 +117,19 @@ export function fmtNum(n) {
   return n.toLocaleString('es-ES', { maximumFractionDigits: digits });
 }
 
-export function seriesColor(chart, i) {
+export function seriesColor(chart, i = 0) {
   return chart.colors[i] || CHART_COLORS[i % CHART_COLORS.length];
 }
 
-/** Hueco de color de la columna j (la 1.ª columna usa el 20, fuera de las series de siempre). */
-export function colorSlot(j) {
-  return j === 0 ? 20 : j - 1;
-}
-
-/** Columnas que se dibujan en el eje Y (índices de la tabla). */
-export function plottedCols(chart) {
-  const n = chart.table[0].length;
-  const all = [];
-  for (let j = 0; j < n; j++) if (j !== chart.xCol) all.push(j);
-  return Array.isArray(chart.yCols) ? all.filter(j => chart.yCols.includes(j)) : all;
-}
-
-/** Series: [{ name, values:[número|null] }] y categorías (columna del eje X). */
+/** Puntos de la tabla: nombres, valores X e Y. `cats` = nombre del punto o, si no tiene, su valor X. */
 function readData(chart) {
-  const [head, ...rows] = chart.table;
-  const body = rows.filter(r => r.some(c => String(c).trim() !== ''));
-  const xc = chart.xCol || 0;
-  const cats = body.map(r => r[xc]);
-  const series = [];
-  const cols = plottedCols(chart);
-  for (const j of cols) {
-    const values = body.map(r => parseNum(r[j]));
-    // Sin nombre en la columna: si es la única, el nombre del eje Y; si no, «Serie n».
-    const name = String(head[j]).trim() || (cols.length === 1 && chart.yLabel.trim()) || `Serie ${j}`;
-    if (values.some(v => v != null) || String(head[j]).trim()) series.push({ name, col: colorSlot(j), values });
-  }
-  return { cats, series, xs: body.map(r => parseNum(r[xc])) };
+  const body = chart.table.slice(1).filter(r => r.some(c => String(c).trim() !== ''));
+  const names = body.map(r => String(r[COL_NAME]).trim());
+  const xs = body.map(r => parseNum(r[COL_X]));
+  const ys = body.map(r => parseNum(r[COL_Y]));
+  const cats = body.map((r, i) => names[i] || String(r[COL_X]).trim());
+  const series = [{ name: chart.yLabel.trim() || 'Valores', col: 0, values: ys }];
+  return { cats, series, xs, names };
 }
 
 /** Escala «bonita» (pasos 1, 2, 5 × 10ⁿ) o la que haya puesto el usuario. */
@@ -166,7 +173,7 @@ function textFit(ctx, text, maxW) {
 export function chartPixelSize(chart) {
   const [w, h] = CHART_SIZES[chart.size] || CHART_SIZES.wide;
   if (chart.show === 'chart') return { w, h };
-  const rows = chart.table.length;
+  const rows = sheetTable(chart).length;
   const tableH = 24 + rows * 30;
   if (chart.show === 'table') return { w, h: Math.max(80, tableH) };
   return { w, h: h + tableH };
@@ -192,13 +199,25 @@ export function renderChartCanvas(raw, pxRatio = 2) {
   return canvas;
 }
 
+/** Tabla tal como sale en la hoja: sin filas vacías, sin la columna de nombres si no hay ninguno y sin
+ *  la de X en columnas/barras/circular si está vacía. */
+function sheetTable(chart) {
+  const body = chart.table.slice(1).filter(r => r.some(c => String(c).trim() !== ''));
+  const cols = [];
+  if (body.some(r => String(r[COL_NAME]).trim())) cols.push(COL_NAME);
+  if (chart.type === 'scatter' || body.some(r => String(r[COL_X]).trim())) cols.push(COL_X);
+  cols.push(COL_Y);
+  const head = { [COL_NAME]: 'Nombre', [COL_X]: chart.xLabel.trim() || 'X', [COL_Y]: chart.yLabel.trim() || 'Y' };
+  return [cols.map(j => head[j]), ...body.map(r => cols.map(j => r[j]))];
+}
+
 function drawTable(ctx, chart, x0, y0, w) {
-  const rows = chart.table;
+  const rows = sheetTable(chart);
   const cols = rows[0].length;
   const pad = 16;
   const rowH = 30;
   const cw = (w - pad * 2) / cols;
-  const plotted = new Set(plottedCols(chart));
+  const nameCol = rows[0][0] === 'Nombre';
   ctx.save();
   ctx.translate(x0, y0 + 12);
   ctx.textBaseline = 'middle';
@@ -213,10 +232,10 @@ function drawTable(ctx, chart, x0, y0, w) {
     }
     for (let j = 0; j < cols; j++) {
       const v = rows[i][j];
-      const isX = j === chart.xCol;
-      const num = i > 0 && !isX && parseNum(v) != null;
-      ctx.font = `${i === 0 || isX ? 700 : 400} 15px ${FONT}`;
-      ctx.fillStyle = i === 0 && plotted.has(j) ? seriesColor(chart, colorSlot(j)) : '#0f172a';
+      const isName = nameCol && j === 0;
+      const num = i > 0 && !isName && parseNum(v) != null;
+      ctx.font = `${i === 0 || isName ? 700 : 400} 15px ${FONT}`;
+      ctx.fillStyle = '#0f172a';
       const txt = textFit(ctx, num ? fmtNum(parseNum(v)) : v, cw - 12);
       ctx.textAlign = num ? 'right' : 'left';
       ctx.fillText(txt, num ? pad + (j + 1) * cw - 6 : pad + j * cw + 6, y + rowH / 2);
@@ -234,7 +253,7 @@ function drawTable(ctx, chart, x0, y0, w) {
 }
 
 function drawChart(ctx, chart, x0, y0, W, H) {
-  const { cats, series, xs } = readData(chart);
+  const { cats, series, xs, names } = readData(chart);
   ctx.save();
   ctx.translate(x0, y0);
   let top = 16;
@@ -248,7 +267,7 @@ function drawChart(ctx, chart, x0, y0, W, H) {
   }
   // Leyenda (arriba, en una o varias líneas).
   const legendItems = chart.type === 'pie' ? cats.map((c, i) => ({ name: c, color: CHART_COLORS[i % CHART_COLORS.length] })) : series.map(s => ({ name: s.name, color: seriesColor(chart, s.col) }));
-  if (chart.legend && legendItems.length && (chart.type === 'pie' || series.length > 0)) {
+  if (chart.legend && chart.type === 'pie' && legendItems.length) {
     ctx.font = `500 14px ${FONT}`;
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
@@ -275,7 +294,7 @@ function drawChart(ctx, chart, x0, y0, W, H) {
     top += 6;
   }
   if (chart.type === 'pie') drawPie(ctx, chart, cats, series, 16, top, W - 32, H - top - 16);
-  else drawAxes(ctx, chart, cats, series, xs, top, W, H);
+  else drawAxes(ctx, chart, cats, series, xs, names, top, W, H);
   ctx.restore();
 }
 
@@ -290,7 +309,7 @@ function drawPie(ctx, chart, cats, series, x, y, w, h) {
     ctx.font = `500 15px ${FONT}`;
     ctx.fillStyle = '#64748b';
     ctx.textAlign = 'center';
-    ctx.fillText('Escribe números positivos en la primera serie', cx, cy);
+    ctx.fillText('Escribe números positivos en la columna del eje Y', cx, cy);
     return;
   }
   let a = -Math.PI / 2;
@@ -320,14 +339,11 @@ function drawPie(ctx, chart, cats, series, x, y, w, h) {
   });
 }
 
-function drawAxes(ctx, chart, cats, series, xs, top, W, H) {
+function drawAxes(ctx, chart, cats, series, xs, names, top, W, H) {
   const horizontal = chart.type === 'hbar';
   const isXY = chart.type === 'scatter';
-  // Puntos X‑Y sin nombre de eje escrito: el nombre de la columna (p. ej. «Deformación (%)»).
-  const head = chart.table[0];
-  const ys = plottedCols(chart);
-  const xLab = chart.xLabel.trim() || (isXY ? String(head[chart.xCol] || '').trim() : '');
-  const yLab = chart.yLabel.trim() || (isXY && ys.length === 1 ? String(head[ys[0]] || '').trim() : '');
+  const xLab = chart.xLabel.trim();
+  const yLab = chart.yLabel.trim();
   const vals = series.flatMap(s => s.values).filter(v => v != null);
   const vs = scale(chart.y, Math.min(...vals), Math.max(...vals), chart.type === 'bar' || chart.type === 'hbar');
   const xVals = xs.filter(v => v != null);
@@ -415,13 +431,21 @@ function drawAxes(ctx, chart, cats, series, xs, top, W, H) {
   if (isXY) {
     for (const s of series) {
       const color = seriesColor(chart, s.col);
-      const pts = s.values.map((v, i) => (v != null && xs[i] != null ? [xPos(xs[i]), vPos(v), v] : null)).filter(Boolean);
-      if (chart.joinPoints) {
-        const sorted = [...pts].sort((a, b) => a[0] - b[0]);
-        strokePath(ctx, sorted, color);
+      // En el orden de la tabla (así se pueden dibujar curvas que vuelven hacia atrás).
+      const pts = s.values.map((v, i) => (v != null && xs[i] != null ? [xPos(xs[i]), vPos(v), v, names[i], xs[i]] : null)).filter(Boolean);
+      if (chart.joinPoints && pts.length > 1) strokePath(ctx, pts, color);
+      if (chart.points || !chart.joinPoints) for (const p of pts) dot(ctx, p[0], p[1], color);
+      if (chart.values) for (const p of pts) valueLabel(ctx, `(${fmtNum(p[4])}; ${fmtNum(p[2])})`, p[0], p[1] - 10, 'center');
+      if (chart.labels) {
+        ctx.font = `700 13px ${FONT}`;
+        for (const p of pts) {
+          if (!p[3]) continue;
+          // Cerca del borde derecho, el nombre va a la izquierda del punto.
+          const toLeft = p[0] + 8 + ctx.measureText(p[3]).width > right;
+          valueLabel(ctx, p[3], toLeft ? p[0] - 8 : p[0] + 8, p[1] + (chart.values ? 12 : -10), toLeft ? 'right' : 'left');
+        }
+        ctx.font = `600 12px ${FONT}`;
       }
-      for (const p of pts) dot(ctx, p[0], p[1], color);
-      if (chart.values) for (const p of pts) valueLabel(ctx, fmtNum(p[2]), p[0], p[1] - 10, 'center');
     }
   } else if (chart.type === 'line') {
     const slot = plotW / Math.max(1, n);

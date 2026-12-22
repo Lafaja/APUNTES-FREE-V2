@@ -42,6 +42,9 @@ function norm(s) {
 const FAV_STAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>';
 
 function folderSvg(color) {
+  // El color va dentro de HTML: solo se acepta un color normal (#abc, #aabbcc, rgb(…)); si una copia
+  // importada trae otra cosa, se usa el azul de serie.
+  if (!/^(#[0-9a-f]{3,8}|rgba?\([\d\s.,%]+\))$/i.test(String(color))) color = '#3b82f6';
   return `<svg viewBox="0 0 150 124" aria-hidden="true"><path d="M8 20a10 10 0 0 1 10-10h38l12 12h64a10 10 0 0 1 10 10v74a10 10 0 0 1-10 10H18a10 10 0 0 1-10-10z" fill="${color}" opacity="0.55"/><path d="M8 38a10 10 0 0 1 10-10h114a10 10 0 0 1 10 10v68a10 10 0 0 1-10 10H18a10 10 0 0 1-10-10z" fill="${color}"/><path d="M8 38a10 10 0 0 1 10-10h114a10 10 0 0 1 10 10v6H8z" fill="#fff" opacity="0.18"/></svg>`;
 }
 

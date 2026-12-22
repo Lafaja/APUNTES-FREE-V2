@@ -10,6 +10,7 @@ import { BRUSHES, DASHES, dashPattern } from '../render/ink.js';
 
 const BRUSH_ICONS = { pen: 'pen', fountain: 'fountain', brush: 'brush', pencil: 'pencil', highlighter: 'highlighter' };
 const DOUBLE_TAP_PX = 40;
+const DWELL_MS = 120; // tiempo mínimo encima de una opción para elegirla al soltar
 const TOOLS = [
   { id: 'eraser', icon: 'eraser', name: 'Borrador' },
   { id: 'lasso', icon: 'lasso', name: 'Lazo' },
@@ -254,21 +255,33 @@ export class RadialMenu {
     let moved = false;
     let dragging = pointerId !== null && pointerId !== undefined;
     let hovered = null;
+    let hoveredAt = 0;
+    // Si el lápiz sale de la rueda es que se está escribiendo, no eligiendo: no se cambia nada.
+    let strayed = false;
     const setHovered = item => {
       if (hovered === item) return;
       if (hovered) hovered.classList.remove('hover');
       hovered = item;
+      hoveredAt = performance.now();
       if (hovered) hovered.classList.add('hover');
     };
     const onDragMove = ev => {
       if (ev.pointerId !== pointerId) return;
       if (Math.hypot(ev.clientX - x, ev.clientY - y) > 18) moved = true;
+      if (Math.hypot(ev.clientX - cx, ev.clientY - cy) > wheelR + 12) strayed = true;
       setHovered(itemAt(ev));
     };
     const onDragEnd = ev => {
       if (ev.pointerId !== pointerId) return;
       endDrag();
-      if (moved) choose(itemAt(ev));
+      const item = itemAt(ev);
+      if (strayed) {
+        // Se abrió sin querer (lápiz quieto un momento) y se siguió escribiendo: se cierra sin elegir.
+        this.close();
+        return;
+      }
+      // Elegir al soltar solo si se paró encima de la opción (pasar por encima escribiendo no cuenta).
+      if (moved && item && item === hovered && performance.now() - hoveredAt >= DWELL_MS) choose(item);
       else setHovered(null);
     };
     const endDrag = () => {

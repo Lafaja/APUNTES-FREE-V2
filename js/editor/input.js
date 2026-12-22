@@ -38,6 +38,14 @@ export class InputController {
     this._up = e => this.onUp(e);
     this._cancel = e => this.onUp(e, true);
     this._ctx = e => e.preventDefault();
+    // Red de seguridad: un dedo que se levanta fuera de la hoja (barra, menú…) también se da por levantado;
+    // si no, quedaba un «dedo fantasma» y el siguiente toque hacía un zoom loco que no se podía arreglar.
+    this._winUp = e => {
+      if (e.pointerType === 'touch' && this.touches.has(e.pointerId)) this.onUp(e, e.type === 'pointercancel');
+    };
+    this._reset = () => {
+      if (document.visibilityState !== 'visible' || !document.hasFocus()) this.resetGestures();
+    };
     this._keydown = e => {
       if (e.code === 'Space' && !isTyping(e)) this.spaceDown = true;
     };
@@ -56,6 +64,10 @@ export class InputController {
     this.el.addEventListener('dragstart', this._ctx);
     window.addEventListener('keydown', this._keydown);
     window.addEventListener('keyup', this._keyup);
+    window.addEventListener('pointerup', this._winUp);
+    window.addEventListener('pointercancel', this._winUp);
+    window.addEventListener('blur', this._reset);
+    document.addEventListener('visibilitychange', this._reset);
   }
 
   destroy() {
@@ -70,6 +82,23 @@ export class InputController {
     this.el.removeEventListener('dragstart', this._ctx);
     window.removeEventListener('keydown', this._keydown);
     window.removeEventListener('keyup', this._keyup);
+    window.removeEventListener('pointerup', this._winUp);
+    window.removeEventListener('pointercancel', this._winUp);
+    window.removeEventListener('blur', this._reset);
+    document.removeEventListener('visibilitychange', this._reset);
+  }
+
+  /**
+   * Deja los gestos de dedos a cero: dedos guardados, pellizco a medias (que bloqueaba el repintado de la
+   * hoja) y trazo con el dedo (se guarda lo dibujado). No toca el trazo del lápiz.
+   */
+  resetGestures() {
+    if (this.drawPointer && this.drawPointer.type === 'touch') this.endDraw(null);
+    if (this.mode === 'guide') this.viewer.guides.gestureCancel();
+    if (this.viewer.isPinching()) this.viewer.pinchEnd();
+    this.touches.clear();
+    this.multiTap = null;
+    if (this.mode !== 'draw') this.mode = 'idle';
   }
 
   // ------------------------------------------------------------------
@@ -141,6 +170,10 @@ export class InputController {
     e.preventDefault();
     // Con lápiz, un contacto grande es la palma, no un dedo: no desplaza ni hace zoom.
     if (settings.get('penDetected') && Math.max(e.width || 0, e.height || 0) > PALM_SIZE) return;
+    // Primer dedo de un gesto nuevo (el navegador dice que no hay otro apoyado): lo que quede guardado de
+    // antes es un dedo fantasma (su «levantar» se perdió) → se limpia antes de seguir.
+    if (e.isPrimary && (this.touches.size || this.viewer.isPinching() || this.mode === 'pinch' || this.mode === 'pan')) this.resetGestures();
+    else if (this.mode !== 'pinch' && this.viewer.isPinching()) this.viewer.pinchEnd();
     if (this.touches.size === 0) this.gestureStart = { t: performance.now(), view: this.viewer.viewState() };
     // Dedo sobre una regla, escuadra…: se mueve con un dedo y se gira con un segundo dedo.
     if (this.mode === 'guide') {
@@ -153,6 +186,8 @@ export class InputController {
       return;
     }
     this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: performance.now() });
+    // El levantar del dedo llega siempre aquí aunque la página que tocó se desmonte o el dedo salga.
+    try { this.el.setPointerCapture(e.pointerId); } catch {}
 
     if (this.touches.size === 1) {
       this.multiTap = { count: 1, t0: performance.now(), maxCount: 1, moved: false, x: e.clientX, y: e.clientY };
@@ -273,6 +308,13 @@ export class InputController {
     if (!this.touches.has(e.pointerId)) return;
     this.touches.delete(e.pointerId);
 
+    if (this.mode === 'pinch' && this.touches.size >= 2) {
+      // Se levantó un tercer dedo: el pellizco sigue con los dos que quedan, sin salto de zoom.
+      this.viewer.pinchEnd();
+      const [a, b] = [...this.touches.values()];
+      this.viewer.pinchStart((a.x + b.x) / 2, (a.y + b.y) / 2, Math.hypot(a.x - b.x, a.y - b.y));
+      return;
+    }
     if (this.mode === 'pinch' && this.touches.size < 2) {
       this.viewer.pinchEnd();
       this.checkMultiTap();

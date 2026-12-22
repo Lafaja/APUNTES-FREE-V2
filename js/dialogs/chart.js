@@ -110,7 +110,17 @@ export function chartDialog(initial = null, { title = 'Tabla y gráfica', confir
     const rows = t.length - 1;
     const tools = h('div.chart-table-tools',
       btn('Punto', 'plus', () => t.push(['', '', '']), rows >= MAX_ROWS),
-      btn('Punto', 'minus', () => t.pop(), rows <= 1));
+      btn('Punto', 'minus', () => t.pop(), rows <= 1),
+      btn('Intercambiar X ⇄ Y', 'swap', () => {
+        // Por si se han escrito al revés: cambia los valores y los títulos de los dos ejes.
+        for (let i = 1; i < t.length; i++) [t[i][COL_X], t[i][COL_Y]] = [t[i][COL_Y], t[i][COL_X]];
+        [chart.xLabel, chart.yLabel] = [chart.yLabel, chart.xLabel];
+        t[0][COL_X] = chart.xLabel;
+        t[0][COL_Y] = chart.yLabel;
+        [chart.x, chart.y] = [chart.y, chart.x]; // y sus escalas (mínimo, máximo, paso)
+        axis(xAxisRow, 'Escala del eje X', 'x');
+        axis(yAxisRow, 'Escala del eje Y', 'y');
+      }, !isXY()));
     tableWrap.replaceChildren(readBar, typeHint, h('div.chart-table-scroll', table), tools,
       h('p.chart-hint', 'Intro pasa al punto siguiente. Se puede pegar una tabla copiada de Excel (nombre · X · Y, o solo X · Y).'));
   };

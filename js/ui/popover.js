@@ -71,6 +71,9 @@ function position(pop, anchor, placement) {
  */
 export function openMenu(anchor, items, opts = {}) {
   const list = h('div.menu', { role: 'menu' });
+  // armMs: durante ese tiempo tras abrirse, tocar una opción no hace nada (evita elegir sin querer
+  // con el mismo lápiz que lo abrió o con el trazo siguiente).
+  const opened = performance.now();
   for (const it of items) {
     if (!it) continue;
     if (it === 'sep') {
@@ -87,6 +90,7 @@ export function openMenu(anchor, items, opts = {}) {
     if (it.hint) b.appendChild(h('span.menu-hint', it.hint));
     if (it.disabled) b.style.opacity = '0.4';
     b.addEventListener('click', () => {
+      if (opts.armMs && performance.now() - opened < opts.armMs) return;
       closePopover();
       if (it.onClick) it.onClick();
     });

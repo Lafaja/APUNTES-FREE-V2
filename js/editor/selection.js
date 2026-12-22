@@ -444,6 +444,10 @@ export class Selection {
 // Herramienta de lazo
 // ---------------------------------------------------------------------------
 
+// «Pegar aquí» sale encima del punto (no donde va la siguiente letra) y no se activa en los primeros
+// 450 ms: así un trazo o un punto escrito justo después no pega lo copiado sin querer.
+const PASTE_MENU = { placement: 'above', armMs: 450 };
+
 export class LassoTool {
   constructor(editor, selection) {
     this.editor = editor;
@@ -487,7 +491,7 @@ export class LassoTool {
     this.held = true;
     viewer.clearOverlay();
     try { navigator.vibrate && navigator.vibrate(12); } catch {}
-    openMenu({ x: this.startClient.x, y: this.startClient.y }, [{ label: 'Pegar aquí', icon: 'clipboard', onClick: () => this.selection.paste(viewer, pageIndex, pt) }]);
+    openMenu({ x: this.startClient.x, y: this.startClient.y }, [{ label: 'Pegar aquí', icon: 'clipboard', onClick: () => this.selection.paste(viewer, pageIndex, pt) }], PASTE_MENU);
   }
 
   startTransform(hit, ctx) {
@@ -639,7 +643,7 @@ export class LassoTool {
     // Nada debajo: si hay algo copiado, ofrecer pegar aquí.
     if (this.selection.clipboard) {
       const c = viewer.pageToClient(pageIndex, pt.x, pt.y);
-      openMenu({ x: c.x, y: c.y }, [{ label: 'Pegar aquí', icon: 'clipboard', onClick: () => this.selection.paste(viewer, pageIndex, pt) }]);
+      openMenu({ x: c.x, y: c.y }, [{ label: 'Pegar aquí', icon: 'clipboard', onClick: () => this.selection.paste(viewer, pageIndex, pt) }], PASTE_MENU);
     }
   }
 

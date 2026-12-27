@@ -15,6 +15,7 @@ const TOOLS = [
   { id: 'eraser', icon: 'eraser', name: 'Borrador' },
   { id: 'lasso', icon: 'lasso', name: 'Lazo' },
   { id: 'shape', icon: 'shapes', name: 'Formas' },
+  { id: 'fill', icon: 'fill', name: 'Relleno' },
   { id: 'image', icon: 'image', name: 'Imagen' },
   { id: 'capture', icon: 'capture', name: 'Captura' },
   { id: 'chart', icon: 'chart', name: 'Gráfica' }

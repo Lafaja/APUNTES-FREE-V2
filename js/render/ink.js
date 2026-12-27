@@ -379,18 +379,27 @@ export function drawGroups(ctx, groups, area, skip, drawImages) {
 
 /** Dibuja un trazo "en vivo" (aún sin terminar) a partir de puntos planos; no usa caché. */
 export function drawLiveStroke(ctx, s) {
+  liveStrokePainter(s)(ctx);
+}
+
+/** Como drawLiveStroke, pero calcula la geometría una vez para pintarla varias (modo simetría). */
+export function liveStrokePainter(s) {
   if (s.t === 'shape' || isDashedInk(s)) {
-    drawStroke(ctx, s);
-    specCache.delete(s);
-    return;
+    return ctx => {
+      drawStroke(ctx, s);
+      specCache.delete(s);
+    };
   }
   const b = BRUSHES[s.t] || BRUSHES.pen;
   // `last: true` también en vivo: el trazo llega hasta la punta del lápiz (con `false` el suavizado
   // lo deja rezagado y se ve un hueco que se cierra con un tramo recto al levantar el lápiz).
   const outline = strokeOutline(s, true);
-  if (outline.length < 3) return;
-  ctx.globalAlpha = b.alpha * (s.a ?? 1);
-  ctx.fillStyle = s.c;
-  ctx.fill(outlineToPath2D(outline));
-  ctx.globalAlpha = 1;
+  if (outline.length < 3) return () => {};
+  const path = outlineToPath2D(outline);
+  return ctx => {
+    ctx.globalAlpha = b.alpha * (s.a ?? 1);
+    ctx.fillStyle = s.c;
+    ctx.fill(path);
+    ctx.globalAlpha = 1;
+  };
 }

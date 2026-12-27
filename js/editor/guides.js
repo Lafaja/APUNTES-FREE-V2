@@ -8,9 +8,10 @@
 
 import { PX_PER_MM } from '../model/paper.js';
 import { strokeBBox } from '../model/stroke.js';
-import { drawLiveStroke } from '../render/ink.js';
+import { liveStrokePainter } from '../render/ink.js';
 import { formatLength } from '../core/settings.js';
-import { presetShapeStroke } from './tools.js';
+import { presetShapeStroke, addDrawn, nearestCircleCenter } from './tools.js';
+import { symmetryMats } from './symmetry.js';
 
 const CM = PX_PER_MM * 10;
 const DEG = Math.PI / 180;
@@ -181,15 +182,18 @@ export class Guides {
     this.editor = editor;
     this.items = new Map(); // tipo → { type, page, x, y, a, g }
     this.compass = null; // { page, cx, cy, r }
+    this.sym = null; // modo simetría: { mode, n }
+    this.symCenters = new Map(); // id de página → centro { x, y } puesto a mano (sin él, el de la hoja)
     this.layer = svg('svg', { class: 'viewer-guides', 'aria-hidden': 'true' });
     this.compassG = svg('g', { class: 'guide-compass' });
     this.labelG = svg('g', { class: 'guide-label' });
-    this.layer.append(this.compassG, this.labelG);
+    this.symG = svg('g', { class: 'guide-sym' });
+    this.layer.append(this.symG, this.compassG, this.labelG);
     viewer.el.appendChild(this.layer);
     const up = () => this.update();
     for (const ev of ['zoom', 'zoom-preview', 'resize']) viewer.on(ev, up);
     // Directo del evento nativo (no del aviso del visor, que llega un fotograma tarde): sin temblor al desplazar.
-    viewer.scroll.addEventListener('scroll', () => { if (this.items.size || this.compass) up(); }, { passive: true });
+    viewer.scroll.addEventListener('scroll', () => { if (this.items.size || this.compass || this.sym) up(); }, { passive: true });
     viewer.session.on('layout', up);
     // Rueda del ratón sobre un instrumento: girarlo (en vez de desplazar la hoja).
     viewer.el.addEventListener('wheel', e => {
@@ -238,6 +242,69 @@ export class Guides {
     this.items.set(type, it);
     this.layer.insertBefore(it.g, this.compassG);
     this.update();
+  }
+
+  // ---------------- Simetría ----------------
+
+  setSymmetry(sym) {
+    this.sym = sym;
+    this.update();
+  }
+
+  symCenter(i) {
+    const { node } = this.viewer.session;
+    const ref = node.pages[i];
+    const own = this.symCenters.get(ref.id);
+    if (own) return own;
+    if (!(node.paper && node.paper.size === 'infinite')) return { x: ref.w / 2, y: ref.h / 2 };
+    // Hoja infinita (crece al escribir): el centro de lo que se ve al activarla, y ahí se queda.
+    const r = this.viewer.scroll.getBoundingClientRect();
+    const [x, y] = this.clientTo(i, r.left + r.width / 2, r.top + r.height / 2) || [ref.w / 2, ref.h / 2];
+    const c = { x, y };
+    this.symCenters.set(ref.id, c);
+    return c;
+  }
+
+  /** Coloca el centro en la página `i`; null = el de la hoja (o el de la vista, si es infinita). */
+  setSymCenter(i, c) {
+    const { id } = this.viewer.session.node.pages[i];
+    if (c) this.symCenters.set(id, c);
+    else this.symCenters.delete(id);
+    this.update();
+  }
+
+  /** Transformaciones de las copias en la página `i` ([] sin simetría). */
+  symMats(i) {
+    return this.sym ? symmetryMats(this.sym, this.symCenter(i)) : [];
+  }
+
+  /** Ejes a trazos en las páginas que se ven. */
+  drawSym() {
+    if (!this.sym) {
+      if (this.symG.firstChild) this.symG.replaceChildren();
+      return;
+    }
+    const { mode, n } = this.sym;
+    const angles = mode === 'v' ? [90, 270] : mode === 'h' ? [0, 180] : mode === 'cross' ? [0, 90, 180, 270] : Array.from({ length: n }, (_, k) => (k * 360) / n - 90);
+    const H = this.viewer.scroll.clientHeight;
+    const kids = [];
+    this.viewer.session.node.pages.forEach((ref, i) => {
+      const m = this.pageMatrix(i);
+      if (!m || m.ey > H || m.ey + ref.h * m.s < 0) return;
+      const c = this.symCenter(i);
+      const X = m.ex + m.s * c.x;
+      const Y = m.ey + m.s * c.y;
+      for (const deg of angles) {
+        // Del centro al borde de la hoja.
+        const dx = Math.cos(deg * DEG), dy = Math.sin(deg * DEG);
+        const tx = Math.abs(dx) < 1e-9 ? Infinity : ((dx > 0 ? ref.w : 0) - c.x) / dx;
+        const ty = Math.abs(dy) < 1e-9 ? Infinity : ((dy > 0 ? ref.h : 0) - c.y) / dy;
+        const t = Math.max(0, Math.min(tx, ty)) * m.s;
+        kids.push(svg('line', { x1: X, y1: Y, x2: X + dx * t, y2: Y + dy * t, class: 'sym-axis' }));
+      }
+      kids.push(svg('circle', { cx: X, cy: Y, r: 4, class: 'sym-center' }));
+    });
+    this.symG.replaceChildren(...kids);
   }
 
   // ---------------- Transformaciones ----------------
@@ -416,6 +483,7 @@ export class Guides {
       const s = Math.sin(it.a) * m.s;
       it.g.setAttribute('transform', `matrix(${c} ${s} ${-s} ${c} ${m.ex + m.s * it.x} ${m.ey + m.s * it.y})`);
     }
+    this.drawSym();
     this.drawCompass();
     if (this._angleFor) this.placeAngle();
   }
@@ -579,8 +647,15 @@ export class CompassTool {
     const m = v.overlayTransform(this.guides.compass.page);
     ctx.save();
     ctx.setTransform(m[0], m[1], m[2], m[3], m[4], m[5]);
+    const paint = liveStrokePainter(s);
     try {
-      drawLiveStroke(ctx, s);
+      paint(ctx);
+      for (const k of this.guides.symMats(this.guides.compass.page)) {
+        ctx.save();
+        ctx.transform(...k);
+        paint(ctx);
+        ctx.restore();
+      }
     } finally {
       ctx.restore();
     }
@@ -604,7 +679,7 @@ export class CompassTool {
     const s = this.stroke();
     const ref = v.session.node.pages[c.page];
     if (!ref) return;
-    v.session.addStrokes(ref.id, [s], { origin: v, label: 'Compás' });
+    addDrawn(v, c.page, [s], 'Compás');
     this.editor.afterStroke(v, c.page, strokeBBox(s));
   }
 
@@ -617,5 +692,49 @@ export class CompassTool {
       this.guides.update();
     }
     if (this.ctx) this.ctx.viewer.clearOverlay();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Colocar el centro de la simetría: tocar o arrastrar; al soltar se vuelve a la herramienta de antes
+// ---------------------------------------------------------------------------
+
+const SYM_SNAP_PX = 14;
+
+export class SymCenterTool {
+  constructor(editor) {
+    this.editor = editor;
+    this.modifies = false;
+    this.usesPrediction = false;
+  }
+
+  begin(ctx) {
+    this.ctx = ctx;
+    this.before = ctx.viewer.guides.symCenter(ctx.pageIndex);
+    this.place(ctx);
+  }
+
+  move(points) {
+    if (points.length) this.place(points[points.length - 1]);
+  }
+
+  /** Se engancha al centro de un círculo y a las líneas medias de la hoja. */
+  place(p) {
+    const { viewer, pageIndex, pageId } = this.ctx;
+    const ref = viewer.session.node.pages[pageIndex];
+    const page = viewer.session.getPageSync(pageId);
+    const tol = SYM_SNAP_PX / viewer.zoom;
+    const near = (a, b) => (Math.abs(a - b) < tol ? b : a);
+    const c = (page && nearestCircleCenter(page, viewer.session.layers, p, tol)) || { x: near(p.x, ref.w / 2), y: near(p.y, ref.h / 2) };
+    viewer.guides.setSymCenter(pageIndex, { x: c.x, y: c.y });
+  }
+
+  end(last) {
+    if (last) this.place(last);
+    this.editor.setTool(this.editor.symPrevTool || 'pen');
+  }
+
+  cancel() {
+    this.ctx.viewer.guides.setSymCenter(this.ctx.pageIndex, this.before);
   }
 }

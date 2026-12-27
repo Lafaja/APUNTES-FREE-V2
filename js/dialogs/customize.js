@@ -21,6 +21,8 @@ const INFO = {
   eraser: { name: 'Borrador', icon: 'eraser' },
   lasso: { name: 'Lazo', icon: 'lasso' },
   shape: { name: 'Formas', icon: 'shapes' },
+  fill: { name: 'Relleno', icon: 'fill', sub: 'Bote de pintura: toca una zona cerrada y se rellena' },
+  symmetry: { name: 'Simetría', icon: 'symV', sub: 'Lo que dibujas se repite reflejado o en círculo' },
   image: { name: 'Imagen', icon: 'image' },
   chart: { name: 'Tabla y gráfica', icon: 'chart', sub: 'Tabla de datos y su gráfica, editable después' },
   capture: { name: 'Captura', icon: 'capture', sub: 'Marca una zona de la página y pégala con el lazo' },

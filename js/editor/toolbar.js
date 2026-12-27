@@ -1,6 +1,6 @@
 // Barra de herramientas del editor y paneles de ajustes de cada herramienta.
 
-import { settings, INK_COLORS, HIGHLIGHT_COLORS, formatLength, KIT_TYPES, layoutItems } from '../core/settings.js';
+import { settings, INK_COLORS, HIGHLIGHT_COLORS, formatLength, KIT_TYPES, layoutItems, UNITS, RINGS, sanitizeRings } from '../core/settings.js';
 import { uid } from '../core/util.js';
 import { h, iconEl, clear } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
@@ -8,6 +8,7 @@ import { openPopover, closePopover } from '../ui/popover.js';
 import { BRUSHES, DASHES, dashPattern, drawLiveStroke } from '../render/ink.js';
 import { SHAPES, POLY_SIDES } from './tools.js';
 import { INSTRUMENTS } from './guides.js';
+import { SYMMETRY, SYM_PARTS } from './symmetry.js';
 import { createColorPicker } from '../ui/colorpicker.js';
 
 /** Guarda un color en "mis colores" (máximo 16, sin repetir los de serie). */
@@ -22,6 +23,8 @@ export const TOOL_BUTTONS = [
   { id: 'eraser', icon: 'eraser', name: 'Borrador', title: 'Borrador (toca otra vez para ajustes)' },
   { id: 'lasso', icon: 'lasso', name: 'Lazo', title: 'Lazo: seleccionar, mover y copiar' },
   { id: 'shape', icon: 'shapes', name: 'Formas', title: 'Formas (toca otra vez para ajustes)' },
+  { id: 'fill', icon: 'fill', name: 'Relleno', title: 'Relleno: toca dentro de una zona cerrada (toca otra vez para ajustes)' },
+  { id: 'symmetry', icon: 'symV', name: 'Simetría', title: 'Simetría: lo que dibujas se repite al otro lado o en círculo' },
   { id: 'image', icon: 'image', name: 'Imagen', title: 'Insertar imagen o foto' },
   { id: 'chart', icon: 'chart', name: 'Gráfica', title: 'Tabla y gráfica' },
   { id: 'capture', icon: 'capture', name: 'Captura', title: 'Captura: marca una zona y pégala con el lazo' },
@@ -34,12 +37,13 @@ const sizeFactor = t => ((BRUSHES[t] || BRUSHES.pen).sizeMul || 1) * Math.SQRT2;
 /** Escala del grosor en mm de trazo visible (el subrayador conserva su escala propia, mucho más gruesa). */
 function sizeRange(t) {
   if (t === 'highlighter') return null;
-  return { min: 0.2, max: t === 'brush' ? 5 : 1.5, step: 0.1 };
+  return { min: 0.2, max: 10, step: 0.1 };
 }
 
 /**
- * Control de grosor: − deslizador + y el valor. En plumas va en pasos de 0,10 mm (de 0,20 a 1,50 mm;
- * el pincel hasta 5 mm) para que sea fácil acertar la medida. `onChange(w)` recibe el grosor interno.
+ * Control de grosor: − deslizador + y el valor. En plumas va de 0,20 a 10 mm en pasos de 0,10 mm (− y +
+ * de 0,50 mm a partir de 2 mm). El deslizador no es lineal: los grosores de escribir ocupan casi la mitad
+ * del recorrido, para que sea fácil acertar la medida. `onChange(w)` recibe el grosor interno.
  */
 function sizeControl(t, w, onChange) {
   const r = sizeRange(t);
@@ -50,21 +54,24 @@ function sizeControl(t, w, onChange) {
   const step = r ? r.step : 1;
   const clampV = v => Math.min(max, Math.max(min, Math.round(v / step) * step));
   let v = clampV(toVal(w));
-  const slider = h('input.size-slider', { type: 'range', min, max, step, value: v, 'aria-label': 'Grosor' });
+  const toPos = x => (r ? Math.sqrt((x - min) / (max - min)) * 100 : x);
+  const fromPos = q => (r ? min + (max - min) * (q / 100) ** 2 : q);
+  const slider = h('input.size-slider', { type: 'range', min: r ? 0 : min, max: r ? 100 : max, step: r ? 0.5 : step, value: toPos(v), 'aria-label': 'Grosor' });
   const val = h('span.size-value');
   const show = () => {
     val.textContent = formatLength(toW(v) * sizeFactor(t));
+    slider.setAttribute('aria-valuetext', val.textContent);
   };
   const apply = nv => {
     v = clampV(nv);
-    slider.value = v;
+    if (document.activeElement !== slider || Math.abs(fromPos(parseFloat(slider.value)) - v) > step) slider.value = toPos(v);
     show();
     onChange(toW(v));
   };
-  slider.addEventListener('input', () => apply(parseFloat(slider.value)));
+  slider.addEventListener('input', () => apply(fromPos(parseFloat(slider.value))));
   const btn = (dir, label) => {
     const b = h('button.btn.btn-icon.btn-sm.size-step', { type: 'button', title: dir < 0 ? 'Más fino' : 'Más grueso', 'aria-label': dir < 0 ? 'Más fino' : 'Más grueso' }, iconEl(label));
-    b.addEventListener('click', () => apply(v + dir * step));
+    b.addEventListener('click', () => apply(v + dir * (r && (dir > 0 ? v >= 2 - 1e-6 : v > 2 + 1e-6) ? 0.5 : step)));
     return b;
   };
   show();
@@ -222,8 +229,8 @@ export class Toolbar {
       const b = h('button.tool-btn', { type: 'button', title: t.title, dataset: { tool: t.id } });
       b.innerHTML = icon(t.icon);
       if (ed.tool === t.id) b.classList.add('active');
-      if (t.id === 'shape') {
-        const cfg = settings.get('shape');
+      if (t.id === 'shape' || t.id === 'fill') {
+        const cfg = settings.get(t.id);
         b.appendChild(h('span.tool-color', { style: { color: cfg.color } }));
       }
       b.addEventListener('click', () => {
@@ -233,6 +240,10 @@ export class Toolbar {
         }
         if (t.id === 'instruments') {
           this.openInstrumentsPanel(b);
+          return;
+        }
+        if (t.id === 'symmetry') {
+          this.openSymmetryPanel(b);
           return;
         }
         if (t.id === 'chart') {
@@ -250,6 +261,7 @@ export class Toolbar {
         if (ed.tool === t.id) {
           if (t.id === 'eraser') this.openEraserPanel(b);
           else if (t.id === 'shape') this.openShapePanel(b);
+          else if (t.id === 'fill') this.openFillPanel(b);
         } else {
           ed.setTool(t.id);
         }
@@ -266,6 +278,7 @@ export class Toolbar {
     let on = b.dataset.preset ? ed.tool === 'pen' && b.dataset.preset === activeId
       : b.dataset.kit ? ed.tool === 'pen' && b.dataset.kit === settings.get('kit').tool
       : b.dataset.tool === ed.tool;
+      if (b.dataset.tool === 'symmetry') on = !!ed.symmetry();
       if (b.dataset.tool === 'instruments') on = ed.tool === 'compass' || ed.instrumentsShown();
       b.classList.toggle('active', !!on);
     });
@@ -314,6 +327,55 @@ export class Toolbar {
     );
     sync();
     openPopover(anchor, panel);
+  }
+
+  openSymmetryPanel(anchor) {
+    const ed = this.editor;
+    const last = () => ed.symmetry() || { n: this.symParts || 6 };
+    const grid = h('div.instr-grid');
+    const count = h('span.size-value');
+    const parts = h('div.panel-section', h('div.panel-label', 'Partes'), h('div.size-row'));
+    const center = h('div.panel-actions');
+    const sync = () => {
+      const sym = ed.symmetry();
+      grid.querySelectorAll('[data-sym]').forEach(b => b.classList.toggle('active', !!sym && b.dataset.sym === sym.mode));
+      parts.hidden = !sym || sym.mode !== 'radial';
+      center.hidden = !sym;
+      count.textContent = String(last().n);
+    };
+    const set = sym => {
+      ed.setSymmetry(sym);
+      sync();
+    };
+    for (const it of SYMMETRY) {
+      const b = h('button.instr-btn', { type: 'button', dataset: { sym: it.id } }, iconEl(it.icon), h('span.instr-name', it.name), it.hint ? h('span.instr-hint', it.hint) : null);
+      b.addEventListener('click', () => {
+        const cur = ed.symmetry();
+        set(cur && cur.mode === it.id ? null : { mode: it.id, n: last().n });
+      });
+      grid.appendChild(b);
+    }
+    const stepBtn = (dir, label) => {
+      const b = h('button.btn.btn-icon.btn-sm.size-step', { type: 'button', title: label, 'aria-label': label }, iconEl(dir < 0 ? 'minus' : 'plus'));
+      b.addEventListener('click', () => {
+        this.symParts = Math.min(SYM_PARTS.max, Math.max(SYM_PARTS.min, last().n + dir));
+        set({ mode: 'radial', n: this.symParts });
+      });
+      return b;
+    };
+    parts.lastChild.append(stepBtn(-1, 'Menos partes'), count, stepBtn(1, 'Más partes'));
+    const move = h('button.btn.btn-outline.btn-sm', { type: 'button' }, 'Mover el centro');
+    move.addEventListener('click', () => ed.placeSymmetryCenter()); // setTool cierra el panel
+    const reset = h('button.btn.btn-ghost.btn-sm', { type: 'button' }, 'Centrar');
+    reset.addEventListener('click', () => ed.viewer.guides.setSymCenter(ed.viewer.currentPage, null));
+    center.append(move, reset);
+    openPopover(anchor, h('div.tool-panel',
+      h('h3', 'Simetría'),
+      grid,
+      parts,
+      center,
+      h('p.panel-hint', 'Vale para los bolis, las formas y el compás. Toca la opción marcada para desactivarla.')));
+    sync();
   }
 
   syncDisabled() {
@@ -657,6 +719,121 @@ export class Toolbar {
   // Formas
   // ------------------------------------------------------------------
 
+  /** Ajustes de los círculos concéntricos: cuántos y cómo se deciden los radios. */
+  ringsSection() {
+    const cfg = () => settings.get('rings');
+    const set = patch => settings.set('rings', sanitizeRings({ ...cfg(), ...patch }));
+    const unit = UNITS[settings.get('units')] || UNITS.mm;
+    const show = px => String(Number((px * unit.per).toFixed(unit.decimals))).replace('.', ',');
+    const val = h('span.size-value');
+    const fields = h('div.ring-fields');
+    const hint = h('div.hint');
+    const step = (icon, title, d) => {
+      const b = h('button.btn.btn-icon.btn-sm.size-step', { type: 'button', title, 'aria-label': title }, iconEl(icon));
+      b.addEventListener('click', () => {
+        set({ n: cfg().n + d });
+        render();
+      });
+      return b;
+    };
+    const minus = step('minus', 'Menos círculos', -1);
+    const plus = step('plus', 'Más círculos', 1);
+    const seg = h('div.segmented');
+    for (const [id, label] of [['drag', 'Repartidos por igual'], ['exact', 'Radios exactos']]) {
+      const b = h('button', { type: 'button', 'data-mode': id }, label);
+      b.addEventListener('click', () => {
+        set({ mode: id });
+        render();
+      });
+      seg.appendChild(b);
+    }
+    const render = () => {
+      const { n, mode, radii } = cfg();
+      val.textContent = String(n);
+      minus.disabled = n <= RINGS.min;
+      plus.disabled = n >= RINGS.max;
+      seg.querySelectorAll('button').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
+      clear(fields);
+      fields.hidden = mode !== 'exact';
+      hint.textContent = mode === 'exact' ? `Escribe cada radio en ${unit.label} y toca el centro en la hoja.` : 'Arrastra desde el centro hacia fuera.';
+      if (mode !== 'exact') return;
+      radii.forEach((r, i) => {
+        const input = h('input.text-input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', value: show(r), 'aria-label': `Radio del círculo ${i + 1} en ${unit.label}` });
+        input.addEventListener('input', () => {
+          const txt = input.value.trim().replace(',', '.');
+          const px = Number(txt) / unit.per;
+          const ok = txt !== '' && px > 0 && px <= RINGS.maxRadius;
+          input.classList.toggle('invalid', !ok);
+          if (ok) set({ radii: cfg().radii.map((v, j) => (j === i ? px : v)) });
+        });
+        fields.appendChild(input);
+      });
+    };
+    render();
+    return h('div.panel-section', h('div.panel-label', 'Círculos concéntricos'), h('div.size-row', minus, val, plus), seg, fields, hint);
+  }
+
+  /** Colores de una herramienta con `color` propio (formas, relleno), con el selector personalizado. */
+  colorGrid(key) {
+    const cfg = () => settings.get(key);
+    const grid = h('div.swatches');
+    const renderColors = () => {
+      clear(grid);
+      for (const c of [...new Set([...INK_COLORS, ...(key === 'fill' ? HIGHLIGHT_COLORS : []), ...settings.get('favColors')])]) {
+        const sw = h('button.swatch', { type: 'button', title: c, style: { background: c } });
+        if (c === cfg().color) sw.classList.add('active');
+        sw.addEventListener('click', () => {
+          settings.update(key, { color: c });
+          renderColors();
+          this.render();
+        });
+        grid.appendChild(sw);
+      }
+      const addBtn = h('button.swatch.add', { type: 'button', title: 'Color personalizado' }, iconEl('plus'));
+      addBtn.addEventListener('click', () => {
+        if (grid.nextElementSibling && grid.nextElementSibling.classList.contains('color-picker')) return;
+        addBtn.classList.add('active');
+        const picker = createColorPicker({
+          value: cfg().color,
+          onInput: c => settings.update(key, { color: c }),
+          onSave: c => {
+            rememberColor(c);
+            settings.update(key, { color: c });
+            picker.el.remove();
+            renderColors();
+            this.render();
+          },
+          onCancel: () => {
+            picker.el.remove();
+            renderColors();
+          }
+        });
+        grid.after(picker.el);
+      });
+      grid.appendChild(addBtn);
+    };
+    renderColors();
+    return grid;
+  }
+
+  openFillPanel(anchor) {
+    const seg = h('div.segmented');
+    for (const [mode, label] of [['solid', 'Sólido'], ['semi', 'Translúcido']]) {
+      const b = h('button', { type: 'button' }, label);
+      if (settings.get('fill').mode === mode) b.classList.add('active');
+      b.addEventListener('click', () => {
+        settings.update('fill', { mode });
+        seg.querySelectorAll('button').forEach(x => x.classList.toggle('active', x === b));
+      });
+      seg.appendChild(b);
+    }
+    openPopover(anchor, h('div.tool-panel',
+      h('h3', 'Relleno'),
+      h('div.panel-section', seg),
+      h('div.panel-section', h('div.panel-label', 'Color'), this.colorGrid('fill')),
+      h('p.panel-hint', 'Toca dentro de una zona rodeada de líneas. Para quitar un relleno, tócalo con el borrador.')));
+  }
+
   openShapePanel(anchor) {
     const panel = h('div.tool-panel');
     const cfg = () => settings.get('shape');
@@ -680,7 +857,11 @@ export class Toolbar {
       quick.appendChild(q);
     }
     const sidesSection = h('div.panel-section', h('div.panel-label', 'Lados del polígono'), h('div.size-row', minus, sidesVal, plus), quick);
-    const showSides = () => { sidesSection.hidden = cfg().type !== 'polygon'; };
+    const ringsSection = this.ringsSection();
+    const showSides = () => {
+      sidesSection.hidden = cfg().type !== 'polygon';
+      ringsSection.hidden = cfg().type !== 'concentric';
+    };
     showSides();
     for (const s of SHAPES) {
       const b = h('button', { type: 'button', title: s.name, 'aria-label': s.name }, iconEl(s.icon));
@@ -706,43 +887,7 @@ export class Toolbar {
       });
       fillSeg.appendChild(b);
     }
-    const grid = h('div.swatches');
-    const renderColors = () => {
-      clear(grid);
-      for (const c of [...INK_COLORS, ...settings.get('favColors')]) {
-        const sw = h('button.swatch', { type: 'button', style: { background: c } });
-        if (c === cfg().color) sw.classList.add('active');
-        sw.addEventListener('click', () => {
-          settings.update('shape', { color: c });
-          renderColors();
-          this.render();
-        });
-        grid.appendChild(sw);
-      }
-      const addBtn = h('button.swatch.add', { type: 'button', title: 'Color personalizado' }, iconEl('plus'));
-      addBtn.addEventListener('click', () => {
-        if (grid.nextElementSibling && grid.nextElementSibling.classList.contains('color-picker')) return;
-        addBtn.classList.add('active');
-        const picker = createColorPicker({
-          value: cfg().color,
-          onInput: c => settings.update('shape', { color: c }),
-          onSave: c => {
-            rememberColor(c);
-            settings.update('shape', { color: c });
-            picker.el.remove();
-            renderColors();
-            this.render();
-          },
-          onCancel: () => {
-            picker.el.remove();
-            renderColors();
-          }
-        });
-        grid.after(picker.el);
-      });
-      grid.appendChild(addBtn);
-    };
-    renderColors();
+    const grid = this.colorGrid('shape');
     const slider = h('input', { type: 'range', min: 0.5, max: 14, step: 0.5, value: cfg().w });
     const val = h('span.size-value', formatLength(cfg().w));
     slider.addEventListener('input', () => {
@@ -753,6 +898,7 @@ export class Toolbar {
       h('h3', 'Formas'),
       h('div.panel-section', h('div.panel-label', 'Forma'), typeSeg),
       sidesSection,
+      ringsSection,
       h('div.panel-section', h('div.panel-label', 'Cuerpos 3D'), solidSeg),
       h('div.panel-section', h('div.panel-label', 'Relleno'), fillSeg),
       h('div.panel-section', h('div.panel-label', 'Color'), grid),

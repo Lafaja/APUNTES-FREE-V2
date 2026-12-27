@@ -2,12 +2,12 @@
 // la barra y en el menú circular… Se guarda en la base de datos de la app (no en localStorage) para poder
 // recuperarla si algún día se pierde o se sobrescribe. También anota cuándo y por qué cambia (diagnóstico).
 
-import { settings } from './settings.js';
+import { settings, sanitizeLayouts } from './settings.js';
 import * as repo from './repo.js';
 
 // Herramientas (método, bolis, grosores, colores, barra y menú) + gestos y tiempos.
 export const TOOL_KEYS = [
-  'toolbarMode', 'kit', 'layouts', 'presets', 'activePresetId', 'favColors', 'shape', 'eraser',
+  'toolbarMode', 'kit', 'layouts', 'presets', 'activePresetId', 'favColors', 'shape', 'rings', 'fill', 'eraser',
   'radialMenu', 'radialMenuInput', 'radialDoubleTap', 'radialPenButton', 'penButtonOff','radialFab', 'twoFingerUndo', 'shapeSnap', 'autoAddPages',
   'shapeSnapDelay', 'shapeSnapTolerance', 'radialMenuDelay', 'doubleTapMs', 'gestureTapMs', 'palmGuardMs', 'dragHoldMs'
 ];
@@ -26,7 +26,9 @@ export function snapshotTools() {
 
 // Claves distintas entre dos instantáneas. Una clave que la instantánea guardada no tenía (ajuste nuevo de
 // una versión posterior) no cuenta como diferencia: no se había perdido nada.
-const differing = (saved, now) => TOOL_KEYS.filter(k => saved && k in saved && saved[k] !== null && JSON.stringify(saved[k]) !== JSON.stringify(now ? now[k] : null));
+// Tampoco cuentan los botones nuevos de la barra que aquella versión no conocía (sanitizeLayouts los añade).
+const known = (k, v) => (k === 'layouts' ? sanitizeLayouts(v) : v);
+const differing = (saved, now) => TOOL_KEYS.filter(k => saved && k in saved && saved[k] !== null && JSON.stringify(known(k, saved[k])) !== JSON.stringify(now ? now[k] : null));
 
 /** Apunta un suceso en el registro de ajustes (se adjunta al «Copiar diagnóstico»). */
 export async function logSettings(text) {

@@ -8,8 +8,8 @@ import { uid, debounce, nextFrame } from '../core/util.js';
 import { normalizeBg, pageSizeFor } from '../model/paper.js';
 import { DocumentViewer } from './viewer.js';
 import { InputController } from './input.js';
-import { PenTool, EraserTool, ShapeTool, CaptureTool } from './tools.js';
-import { Guides, CompassTool } from './guides.js';
+import { PenTool, EraserTool, ShapeTool, CaptureTool, FillTool } from './tools.js';
+import { Guides, CompassTool, SymCenterTool } from './guides.js';
 import { Selection, LassoTool } from './selection.js';
 import { Toolbar } from './toolbar.js';
 import { RadialMenu } from './radial.js';
@@ -46,7 +46,9 @@ export class Editor {
       lasso: new LassoTool(this, this.selection),
       shape: new ShapeTool(this),
       compass: new CompassTool(this),
-      capture: new CaptureTool(this)
+      capture: new CaptureTool(this),
+      fill: new FillTool(this),
+      symcenter: new SymCenterTool(this)
     };
     this.toolbar = new Toolbar(this, $('#ed-tools'));
     this.radial = new RadialMenu(this);
@@ -101,7 +103,7 @@ export class Editor {
         this.syncRoute();
       }
     }
-    this.setTool(this.tool === 'lasso' || this.tool === 'eraser' || this.tool === 'shape' ? this.tool : 'pen');
+    this.setTool(this.tool === 'lasso' || this.tool === 'eraser' || this.tool === 'shape' || this.tool === 'fill' ? this.tool : 'pen');
     return true;
   }
 
@@ -819,6 +821,24 @@ export class Editor {
     if (!v) return;
     v.guides.toggle(type);
     this.toolbar.syncActive();
+  }
+
+  /** Modo simetría del panel activo: { mode, n } o null. */
+  symmetry() {
+    return this.viewer ? this.viewer.guides.sym : null;
+  }
+
+  setSymmetry(sym) {
+    if (!this.viewer) return;
+    this.viewer.guides.setSymmetry(sym);
+    this.toolbar.syncActive();
+  }
+
+  /** El siguiente toque (o arrastre) en la hoja coloca el centro; luego se vuelve a la herramienta actual. */
+  placeSymmetryCenter() {
+    if (this.tool !== 'symcenter') this.symPrevTool = this.tool;
+    this.setTool('symcenter');
+    toast('Toca la hoja donde quieras el centro (puedes arrastrar para afinar)', { type: 'info' });
   }
 
   clearInstruments() {

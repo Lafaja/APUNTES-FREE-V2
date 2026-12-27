@@ -44,24 +44,24 @@ const DEFAULT_KIT = {
 // 'presets' = los bolis guardados; 'sizes'/'colors' = los 3 grosores y 5 colores del modo por herramientas.
 export const LAYOUT_ITEMS = {
   toolbar: {
-    presets: ['presets', 'eraser', 'lasso', 'shape', 'image', 'chart', 'capture', 'instruments'],
-    kit: [...KIT_TYPES, 'sizes', 'colors', 'eraser', 'lasso', 'shape', 'image', 'chart', 'capture', 'instruments']
+    presets: ['presets', 'eraser', 'lasso', 'shape', 'fill', 'symmetry', 'image', 'chart', 'capture', 'instruments'],
+    kit: [...KIT_TYPES, 'sizes', 'colors', 'eraser', 'lasso', 'shape', 'fill', 'symmetry', 'image', 'chart', 'capture', 'instruments']
   },
   radial: {
-    presets: ['presets', 'eraser', 'lasso', 'shape', 'image', 'chart', 'capture', 'colors'],
+    presets: ['presets', 'eraser', 'lasso', 'shape', 'fill', 'image', 'chart', 'capture', 'colors'],
     // 'active' = la herramienta de escritura que tengas (bolígrafo, lápiz, subrayador…); 'dashes' = tipos de línea
-    kit: ['active', 'eraser', 'lasso', 'shape', ...KIT_TYPES, 'image', 'chart', 'capture', 'colors', 'sizes', 'dashes']
+    kit: ['active', 'eraser', 'lasso', 'shape', ...KIT_TYPES, 'fill', 'image', 'chart', 'capture', 'colors', 'sizes', 'dashes']
   }
 };
 // Ocultos de serie (se pueden activar en Ajustes → Barra y menú → Personalizar).
-const LAYOUT_OFF = { 'radial.presets': ['image', 'chart', 'capture'], 'radial.kit': [...KIT_TYPES, 'image', 'chart', 'capture'] };
+const LAYOUT_OFF = { 'radial.presets': ['fill', 'image', 'chart', 'capture'], 'radial.kit': [...KIT_TYPES, 'fill', 'image', 'chart', 'capture'] };
 
 export function defaultLayout(place, mode) {
   const off = LAYOUT_OFF[`${place}.${mode}`] || [];
   return LAYOUT_ITEMS[place][mode].map(id => ({ id, on: !off.includes(id) }));
 }
 
-function sanitizeLayouts(l) {
+export function sanitizeLayouts(l) {
   const out = {};
   for (const place of Object.keys(LAYOUT_ITEMS)) {
     out[place] = {};
@@ -74,7 +74,12 @@ function sanitizeLayouts(l) {
       for (const it of saved) {
         if (it && known.includes(it.id) && !list.some(x => x.id === it.id)) list.push({ id: it.id, on: it.on !== false });
       }
-      for (const d of defaultLayout(place, mode)) if (!list.some(x => x.id === d.id)) list.push(d);
+      // Lo que no tenía guardado (novedades de una versión posterior) entra detrás de su vecino de serie.
+      defaultLayout(place, mode).forEach((d, i) => {
+        if (list.some(x => x.id === d.id)) return;
+        const prev = list.findIndex(x => x.id === known[i - 1]);
+        list.splice(prev < 0 ? list.length : prev + 1, 0, d);
+      });
       out[place][mode] = list;
     }
   }
@@ -104,6 +109,21 @@ export function timing(key) {
   return Number.isFinite(v) ? Math.min(t.max, Math.max(t.min, v)) : t.def;
 }
 
+export const RINGS = { min: 2, max: 20, def: 3, maxRadius: 8000 };
+
+/** Ajustes de los círculos concéntricos válidos: siempre un radio por círculo (los que falten siguen la serie). */
+export function sanitizeRings(r) {
+  const k = Math.round(Number(r && r.n));
+  const n = Number.isFinite(k) ? Math.min(RINGS.max, Math.max(RINGS.min, k)) : RINGS.def;
+  const radii = (Array.isArray(r && r.radii) ? r.radii : []).filter(v => Number.isFinite(v) && v > 0 && v <= RINGS.maxRadius).slice(0, n);
+  while (radii.length < n) {
+    const last = radii[radii.length - 1] || 0;
+    const step = radii.length > 1 ? Math.abs(last - radii[radii.length - 2]) : last;
+    radii.push(Math.min(RINGS.maxRadius, last + (step || (10 * 96) / 25.4))); // el primero, 10 mm
+  }
+  return { n, mode: r && r.mode === 'exact' ? 'exact' : 'drag', radii };
+}
+
 const DEFAULTS = {
   theme: 'auto',
   fingerMode: 'auto', // 'auto' (dibuja hasta detectar lápiz) | 'pan' | 'draw'
@@ -116,6 +136,10 @@ const DEFAULTS = {
   favColors: [],
   eraser: { mode: 'stroke', size: 18 },
   shape: { type: 'rect', fill: 'none', w: 2.5, color: '#0f172a', ds: 'solid', sides: 5 },
+  // Círculos concéntricos: cuántos y sus radios (px). 'drag' = repartidos por igual al arrastrar; 'exact' = `radii`.
+  // Clave aparte de `shape`: el historial de herramientas no la da por «perdida» al actualizar la app.
+  rings: { n: 3, mode: 'drag', radii: [] },
+  fill: { color: '#60a5fa', mode: 'solid' }, // bote de pintura: 'solid' | 'semi'
   defaultPaper: { ...DEFAULT_PAPER },
   sort: 'updated', // biblioteca: 'updated' | 'created' | 'name' | 'type' | 'pages'
   sortDir: 'desc', // 'asc' | 'desc'
@@ -217,6 +241,11 @@ class Settings extends Emitter {
     d.shape = { ...DEFAULTS.shape, ...(d.shape || {}) };
     if (!DASH_IDS.includes(d.shape.ds)) d.shape.ds = 'solid';
     { const n = Math.round(Number(d.shape.sides)); d.shape.sides = Number.isFinite(n) ? Math.min(24, Math.max(3, n)) : 5; }
+    d.rings = sanitizeRings(d.rings);
+    d.fill = {
+      color: /^#[0-9a-f]{6}$/i.test((d.fill && d.fill.color) || '') ? d.fill.color : DEFAULTS.fill.color,
+      mode: d.fill && d.fill.mode === 'semi' ? 'semi' : 'solid'
+    };
     d.defaultPaper = { ...DEFAULT_PAPER, ...(d.defaultPaper || {}) };
   }
 

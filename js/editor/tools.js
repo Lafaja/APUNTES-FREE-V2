@@ -2,16 +2,20 @@
 // Todas dibujan la vista previa en la capa superpuesta (overlay) del visor y, al terminar,
 // confirman el cambio en la sesión (que lo guarda y lo añade al historial).
 
-import { makeStroke, strokeBBox, strokeHitByEraser, splitStrokeByEraser } from '../model/stroke.js';
-import { drawLiveStroke, drawStroke, BRUSHES, thinningFor } from '../render/ink.js';
+import { makeStroke, strokeBBox, strokeHitByEraser, splitStrokeByEraser, rectsIntersect, pointInPolygon } from '../model/stroke.js';
+import { drawLiveStroke, liveStrokePainter, drawStroke, BRUSHES, thinningFor } from '../render/ink.js';
 import { settings, timing } from '../core/settings.js';
+import { visibleGroups, setItemLayer } from '../model/layers.js';
 import { recognizeShape } from './recognize.js';
+import { findRegion, flatArea } from './fill.js';
+import { withCopies } from './symmetry.js';
 
 // Formas perfectas: si el lápiz se queda quieto `shapeSnapDelay` ms al final de un trazo (moviéndose
 // menos de `shapeSnapTolerance` píxeles de pantalla), se intenta reconocer. Ambos en Ajustes → Tiempos.
 const SNAP_MIN_PX = 30; // tamaño mínimo en pantalla para convertir (evita convertir letras)
 
-function withPageClip(viewer, pageIndex, fn) {
+/** Pinta en la capa superpuesta con coordenadas de página; `copies` repite el dibujo en el modo simetría. */
+function withPageClip(viewer, pageIndex, fn, copies = false) {
   const ctx = viewer.octx;
   const m = viewer.overlayTransform(pageIndex);
   ctx.save();
@@ -24,6 +28,12 @@ function withPageClip(viewer, pageIndex, fn) {
   }
   try {
     fn(ctx);
+    for (const m of copies ? viewer.guides.symMats(pageIndex) : []) {
+      ctx.save();
+      ctx.transform(...m);
+      fn(ctx);
+      ctx.restore();
+    }
   } finally {
     ctx.restore();
   }
@@ -33,6 +43,13 @@ function withPageClip(viewer, pageIndex, fn) {
  * Trazo "perfecto" (forma reconocida, arco del compás…) con el color y grosor de la pluma `preset`.
  * `xy` = [x, y, x, y, …] en coordenadas de página.
  */
+/** Añade a la página lo dibujado y, en el modo simetría, sus copias (un solo deshacer). */
+export function addDrawn(viewer, pageIndex, strokes, label) {
+  const ref = viewer.session.node.pages[pageIndex];
+  const mats = viewer.guides.symMats(pageIndex);
+  viewer.session.addStrokes(ref.id, mats.length ? withCopies(strokes, mats, ref) : strokes, { origin: viewer, label });
+}
+
 export function presetShapeStroke(preset, xy, closed, sh, zoom) {
   const b = BRUSHES[preset.t] || BRUSHES.pen;
   const flat = [];
@@ -240,19 +257,14 @@ export class PenTool {
       s = { ...s, pts: s.pts.concat(extra) };
     }
     if (this.snapped) {
-      withPageClip(viewer, pageIndex, c => drawLiveStroke(c, this.snapped));
+      withPageClip(viewer, pageIndex, c => drawLiveStroke(c, this.snapped), true);
       if (this.snapEdit) drawSnapLabel(viewer, pageIndex, this.snapEdit);
       return;
     }
     s = { ...s, pts: this.smooth(s) };
-    withPageClip(viewer, pageIndex, c => {
-      if (s.pts.length === 3) {
-        // Un solo punto: dibujar un punto visible.
-        drawLiveStroke(c, { ...s, pts: [s.pts[0], s.pts[1], s.pts[2], s.pts[0] + 0.01, s.pts[1] + 0.01, s.pts[2]] });
-      } else {
-        drawLiveStroke(c, s);
-      }
-    });
+    // Un solo punto: dibujar un punto visible.
+    if (s.pts.length === 3) s.pts = [s.pts[0], s.pts[1], s.pts[2], s.pts[0] + 0.01, s.pts[1] + 0.01, s.pts[2]];
+    withPageClip(viewer, pageIndex, liveStrokePainter(s), true);
   }
 
   end(lastPoint) {
@@ -261,14 +273,14 @@ export class PenTool {
     this.raf = 0;
     clearTimeout(this.holdTimer);
     this.holdTimer = null;
-    const { viewer, pageId, pageIndex } = this.ctx;
+    const { viewer, pageIndex } = this.ctx;
     const live = this.live;
     this.live = null;
     if (this.snapped) {
       const shape = this.snapped;
       this.snapped = null;
       this.snapEdit = null;
-      viewer.session.addStrokes(pageId, [shape], { origin: viewer, label: 'Forma' });
+      addDrawn(viewer, pageIndex, [shape], 'Forma');
       this.editor.afterStroke(viewer, pageIndex, strokeBBox(shape));
       requestAnimationFrame(() => {
         if (!this.live) viewer.clearOverlay();
@@ -288,8 +300,7 @@ export class PenTool {
     if (live.th !== undefined) extra.th = live.th;
     if (live.ds) extra.ds = live.ds;
     const stroke = makeStroke({ t: live.t, c: live.c, w: live.w, pts, np: !!live.np, extra });
-    const session = viewer.session;
-    session.addStrokes(pageId, [stroke], { origin: viewer, label: 'Trazo' });
+    addDrawn(viewer, pageIndex, [stroke], 'Trazo');
     this.editor.afterStroke(viewer, pageIndex, strokeBBox(stroke));
     // Borrar la vista previa en el siguiente frame (evita parpadeos con canvas desincronizado).
     requestAnimationFrame(() => {
@@ -427,6 +438,8 @@ function densifyFlat(flat, closed, step) {
 // Borrador (trazo completo o precisión)
 // ---------------------------------------------------------------------------
 
+const ERASE_TAP_PX = 12; // mover menos que esto cuenta como un toque
+
 export class EraserTool {
   constructor(editor) {
     this.editor = editor;
@@ -442,7 +455,7 @@ export class EraserTool {
   begin(ctx) {
     this.ctx = ctx;
     this.ops = [];
-    this.last = { x: ctx.x, y: ctx.y };
+    this.last = this.start = { x: ctx.x, y: ctx.y };
     this.eraseSegment(this.last, this.last);
     this.drawCursor(this.last);
   }
@@ -465,7 +478,7 @@ export class EraserTool {
     const ops = [];
     for (let i = page.strokes.length - 1; i >= 0; i--) {
       const s = page.strokes[i];
-      if (!session.isEditable(s)) continue;
+      if (!session.isEditable(s) || s.sh === 'fill') continue; // los rellenos, solo con un toque (ver end)
       if (precision) {
         const frags = splitStrokeByEraser(s, a.x, a.y, b.x, b.y, r);
         if (frags) ops.push({ key: 'strokes', index: i, removed: [s], added: frags });
@@ -500,13 +513,109 @@ export class EraserTool {
   end() {
     const { viewer, pageId } = this.ctx;
     if (this.ops.length) viewer.session.recordOps(pageId, this.ops, 'Borrar');
+    else this.eraseFill();
     this.ops = [];
     viewer.clearOverlay();
   }
 
+  /**
+   * Relleno del bote: se borra tocándolo donde no haya nada más. Así, borrar lo escrito encima no se
+   * lleva por delante el relleno.
+   */
+  eraseFill() {
+    const { viewer, pageId } = this.ctx;
+    const session = viewer.session;
+    const page = session.getPageSync(pageId);
+    const { x, y } = this.start;
+    if (!page || Math.hypot(this.last.x - x, this.last.y - y) * viewer.zoom > ERASE_TAP_PX) return;
+    for (let i = page.strokes.length - 1; i >= 0; i--) {
+      const s = page.strokes[i];
+      if (s.sh !== 'fill' || !session.isEditable(s) || !insideStroke(s, x, y)) continue;
+      session.commit(pageId, [{ key: 'strokes', index: i, removed: [s], added: [] }], { label: 'Borrar', origin: viewer });
+      return;
+    }
+  }
+
   cancel() {
+    this.start = { x: Infinity, y: Infinity }; // cancelado: no cuenta como toque
     this.end();
   }
+}
+
+// ---------------------------------------------------------------------------
+// Bote de pintura
+// ---------------------------------------------------------------------------
+
+/** ¿El punto está dentro del polígono del trazo? */
+function insideStroke(s, x, y) {
+  const b = strokeBBox(s);
+  if (x < b.minX || x > b.maxX || y < b.minY || y > b.maxY) return false;
+  const flat = [];
+  for (let i = 0; i < s.pts.length; i += 3) flat.push(s.pts[i], s.pts[i + 1]);
+  return pointInPolygon(x, y, flat);
+}
+
+/** Tocar dentro de una zona cerrada por líneas la rellena (color y tipo en `settings.fill`). */
+export class FillTool {
+  constructor(editor) {
+    this.editor = editor;
+    this.modifies = true;
+    this.usesPrediction = false;
+  }
+
+  begin(ctx) {
+    this.ctx = ctx;
+  }
+
+  move() {}
+
+  end() {
+    const { viewer, pageId, pageIndex, x, y } = this.ctx;
+    const session = viewer.session;
+    const page = session.getPageSync(pageId);
+    const ref = session.node.pages[pageIndex];
+    if (!page || !ref) return;
+    const visible = visibleGroups(page, session.layers).flatMap(g => g.strokes);
+    const pts = findRegion(visible, { x, y }, ref.w, ref.h);
+    if (!pts) {
+      this.editor.toast('Esa zona no está cerrada: tiene que quedar rodeada de líneas', 'info');
+      return;
+    }
+    const cfg = settings.get('fill');
+    const fill = makeStroke({ t: 'shape', c: cfg.color, w: 0.5, pts, np: true, extra: { sh: 'fill', closed: 1, ns: 1, fill: cfg.mode, fc: cfg.color } });
+    const layer = session.activeLayer;
+    setItemLayer(fill, layer.id);
+
+    // Lo que ya rellenaba esta misma zona (otro relleno o una forma con relleno) cambia de color.
+    const box = strokeBBox(fill);
+    const area = Math.abs(flatArea(pts));
+    const same = s => {
+      const b = strokeBBox(s);
+      const tol = 4 + s.w;
+      return ['minX', 'minY', 'maxX', 'maxY'].every(k => Math.abs(b[k] - box[k]) <= tol) &&
+        Math.abs(Math.abs(flatArea(s.pts)) - area) <= area * 0.04 + (tol * (box.maxX - box.minX + box.maxY - box.minY)) / 2;
+    };
+    let index = -1;
+    let under = -1; // relleno más alto que hay debajo del toque
+    page.strokes.forEach((s, i) => {
+      if (!session.isEditable(s)) return;
+      if (s.closed && s.fill && s.fill !== 'none') {
+        if (insideStroke(s, x, y)) under = i;
+      } else if (index < 0 && s.t !== 'highlighter' && rectsIntersect(strokeBBox(s), box)) index = i;
+    });
+    const old = page.strokes[under];
+    let op;
+    if (old && same(old)) {
+      const next = old.sh === 'fill' ? fill : { ...old, id: fill.id, fill: cfg.mode, fc: cfg.color };
+      op = { key: 'strokes', index: under, removed: [old], added: [next] };
+    } else {
+      // Debajo de las líneas de la zona (no las tapa) pero encima de lo que ya hubiera relleno.
+      op = { key: 'strokes', index: Math.max(index < 0 ? page.strokes.length : index, under + 1), removed: [], added: [fill] };
+    }
+    session.commit(pageId, [op], { label: 'Relleno', origin: viewer });
+  }
+
+  cancel() {}
 }
 
 // ---------------------------------------------------------------------------
@@ -522,6 +631,7 @@ export const SHAPES = [
   { id: 'rect', name: 'Rectángulo', icon: 'rect' },
   { id: 'rect-heavy', name: 'Rectángulo con sombra', icon: 'rectHeavy' },
   { id: 'circle', name: 'Círculo (desde el centro)', icon: 'circle' },
+  { id: 'concentric', name: 'Círculos concéntricos (desde el centro)', icon: 'concentric' },
   { id: 'ellipse', name: 'Elipse (desde el centro)', icon: 'ellipse' },
   { id: 'triangle', name: 'Triángulo', icon: 'triangle' },
   { id: 'star', name: 'Estrella', icon: 'star' },
@@ -539,7 +649,48 @@ export const SHAPES = [
 /** Lados del polígono regular. */
 export const POLY_SIDES = { min: 3, max: 24, def: 5 };
 /** Formas que se dibujan desde el centro (se marca el centro mientras se dibuja). */
-const FROM_CENTER = new Set(['circle', 'ellipse', 'polygon', 'sphere']);
+const FROM_CENTER = new Set(['circle', 'concentric', 'ellipse', 'polygon', 'sphere']);
+const CENTER_SNAP_PX = 18; // un círculo que empieza a menos de esto del centro de otro se engancha a él
+
+const circleCache = new WeakMap(); // trazo -> { x, y } (centro) o null si no es un círculo
+
+/** Centro de un trazo si es un círculo cerrado (dibujado con Formas, compás o «formas perfectas»). */
+export function circleCenter(s) {
+  if (s.t !== 'shape' || !s.closed || s.sh === 'fill' || s.pts.length < 72) return null;
+  if (circleCache.has(s)) return circleCache.get(s);
+  const p = s.pts;
+  const n = p.length / 3;
+  let x = 0, y = 0;
+  for (let i = 0; i < p.length; i += 3) { x += p[i] / n; y += p[i + 1] / n; }
+  let min = Infinity, max = 0;
+  for (let i = 0; i < p.length; i += 3) {
+    const r = Math.hypot(p[i] - x, p[i + 1] - y);
+    min = Math.min(min, r);
+    max = Math.max(max, r);
+  }
+  const c = max > 0 && min / max > 0.98 ? { x, y } : null;
+  circleCache.set(s, c);
+  return c;
+}
+
+/** Centro de círculo visible más cercano a `p` (a menos de `tol`), o null. */
+export function nearestCircleCenter(page, layers, p, tol) {
+  let best = null;
+  let bestD = tol;
+  for (const g of visibleGroups(page, layers)) {
+    for (const s of g.strokes) {
+      const c = circleCenter(s);
+      if (!c) continue;
+      const d = Math.hypot(c.x - p.x, c.y - p.y);
+      if (d < bestD) {
+        bestD = d;
+        best = c;
+      }
+    }
+  }
+  return best;
+}
+
 const POLY_MAGNET = 6 * DEG; // cerca de una orientación «recta» se queda exacto
 
 function clampSides(n) {
@@ -736,11 +887,25 @@ export class ShapeTool {
     this.ctx = ctx;
     this.a = { x: ctx.x, y: ctx.y };
     this.b = { x: ctx.x, y: ctx.y };
+    const type = settings.get('shape').type;
+    this.exact = type === 'concentric' && settings.get('rings').mode === 'exact';
+    this.snapped = false;
+    if (type === 'circle' || type === 'concentric') this.a = this.snapCenter(this.a);
+    if (this.exact) this.preview(); // radios escritos: basta con tocar el centro
     if (settings.get('shape').type === 'parallelogram') {
       // Otra página u otro visor: se empieza de nuevo.
       if (this.para && (this.para.pageId !== ctx.pageId || this.para.viewer !== ctx.viewer)) this.para = null;
       this.paraDraw();
     } else this.para = null;
+  }
+
+  /** Engancha un centro al de un círculo que ya haya cerca (así salen concéntricos). */
+  snapCenter(p) {
+    const { viewer, pageId } = this.ctx;
+    const page = viewer.session.getPageSync(pageId);
+    const c = page && nearestCircleCenter(page, viewer.session.layers, p, CENTER_SNAP_PX / viewer.zoom);
+    this.snapped = !!c;
+    return c ? { x: c.x, y: c.y } : p;
   }
 
   /** Puntos del paralelogramo según el paso actual y el lápiz en `p`. */
@@ -773,7 +938,7 @@ export class ShapeTool {
         c.arc(q.x, q.y, 4 / viewer.zoom, 0, Math.PI * 2);
         c.fill();
       }
-    });
+    }, true);
   }
 
   paraEnd() {
@@ -805,7 +970,7 @@ export class ShapeTool {
       if (cfg.ds && cfg.ds !== 'solid') extra.ds = cfg.ds;
       this.para = null;
       viewer.clearOverlay();
-      viewer.session.addStrokes(pageId, [makeStroke({ t: 'shape', c: cfg.color, w: cfg.w, pts: flat, np: true, extra })], { origin: viewer, label: 'Forma' });
+      addDrawn(viewer, pageIndex, [makeStroke({ t: 'shape', c: cfg.color, w: cfg.w, pts: flat, np: true, extra })], 'Forma');
       return;
     }
     this.paraDraw(p);
@@ -825,10 +990,29 @@ export class ShapeTool {
     this.para = null;
   }
 
+  /** Círculos concéntricos, del más grande al más pequeño. El relleno, solo en el exterior (si no, taparía los demás). */
+  buildRings(cfg) {
+    const { n, mode, radii } = settings.get('rings');
+    const R = Math.hypot(this.b.x - this.a.x, this.b.y - this.a.y);
+    const list = mode === 'exact' ? [...new Set(radii)] : Array.from({ length: n }, (_, i) => (R * (i + 1)) / n);
+    list.sort((p, q) => q - p);
+    return list.map((r, i) => {
+      const { pts } = shapePoints('circle', this.a, { x: this.a.x + r, y: this.a.y });
+      const extra = { sh: 'circle', closed: 1 };
+      if (i === 0 && cfg.fill && cfg.fill !== 'none') {
+        extra.fill = cfg.fill;
+        extra.fc = cfg.color;
+      }
+      if (cfg.ds && cfg.ds !== 'solid') extra.ds = cfg.ds;
+      return makeStroke({ t: 'shape', c: cfg.color, w: cfg.w, pts, np: true, extra });
+    });
+  }
+
   /** Devuelve los trazos de la forma (el rectángulo con sombra son dos: marco + aristas gruesas). */
   build() {
     const cfg = settings.get('shape');
     if (SHAPES.find(x => x.id === cfg.type)?.solid) return this.buildSolid(cfg);
+    if (cfg.type === 'concentric') return this.buildRings(cfg);
     const { pts, closed } = shapePoints(cfg.type, this.a, this.b);
     if (!pts.length) return [];
     const extra = { sh: cfg.type === 'rect-heavy' ? 'rect' : cfg.type };
@@ -888,6 +1072,11 @@ export class ShapeTool {
       this.paraDraw();
       return;
     }
+    if (this.exact) this.a = this.snapCenter(this.b); // el centro sigue al lápiz hasta soltar
+    this.preview();
+  }
+
+  preview() {
     const list = this.build();
     const { viewer, pageIndex } = this.ctx;
     viewer.clearOverlay();
@@ -897,11 +1086,12 @@ export class ShapeTool {
       // Formas desde el centro: se marca el centro mientras se dibuja.
       if (FROM_CENTER.has(type)) {
         c.beginPath();
-        c.arc(this.a.x, this.a.y, 3 / viewer.zoom, 0, Math.PI * 2);
-        c.fillStyle = list[0].c;
+        // Azul y más grande: enganchado al centro de otro círculo.
+        c.arc(this.a.x, this.a.y, (this.snapped ? 5 : 3) / viewer.zoom, 0, Math.PI * 2);
+        c.fillStyle = this.snapped ? '#2563eb' : list[0].c;
         c.fill();
       }
-    });
+    }, true);
   }
 
   end(last) {
@@ -910,13 +1100,14 @@ export class ShapeTool {
       this.paraEnd();
       return;
     }
-    const { viewer, pageId } = this.ctx;
+    if (this.exact) this.a = this.snapCenter(this.b);
+    const { viewer } = this.ctx;
     viewer.clearOverlay();
     const size = Math.hypot(this.b.x - this.a.x, this.b.y - this.a.y) * viewer.zoom;
-    if (size < 6) return;
+    if (size < 6 && !this.exact) return;
     const list = this.build();
     if (!list.length) return;
-    viewer.session.addStrokes(pageId, list, { origin: viewer, label: 'Forma' });
+    addDrawn(viewer, this.ctx.pageIndex, list, 'Forma');
   }
 
   cancel() {

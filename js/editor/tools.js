@@ -50,6 +50,65 @@ export function presetShapeStroke(preset, xy, closed, sh, zoom) {
   return makeStroke({ t: 'shape', c: preset.c, w, pts: flat, np: true, extra });
 }
 
+const CURVE_GAP_PX = 3; // separación en pantalla entre muestras a partir de la cual se rellena con curva
+const CORNER_COS = 0.5; // giro de más de 60° = esquina hecha a propósito: no se redondea
+
+/**
+ * Si el lápiz entrega pocas muestras (trazo rápido, tablet ocupada), el trazo salía a tramos rectos.
+ * Rellena los huecos con una curva que pasa por todas las muestras. `pts` = [x, y, p, …].
+ */
+export function fillSparse(pts, gap) {
+  const n = pts.length / 3;
+  if (n < 3) return pts;
+  const X = i => pts[i * 3];
+  const Y = i => pts[i * 3 + 1];
+  const len = i => Math.hypot(X(i + 1) - X(i), Y(i + 1) - Y(i));
+  // Dirección de la curva en la muestra i (unitaria), o null en los extremos y en las esquinas.
+  const tangent = i => {
+    if (i <= 0 || i >= n - 1) return null;
+    const a = len(i - 1);
+    const b = len(i);
+    if (!a || !b) return null;
+    const ux = (X(i) - X(i - 1)) / a, uy = (Y(i) - Y(i - 1)) / a;
+    const vx = (X(i + 1) - X(i)) / b, vy = (Y(i + 1) - Y(i)) / b;
+    if (ux * vx + uy * vy < CORNER_COS) return null;
+    // El tramo corto pesa más: es el que mejor indica la dirección en ese punto.
+    const tx = ux * b + vx * a, ty = uy * b + vy * a;
+    const m = Math.hypot(tx, ty);
+    return m ? [tx / m, ty / m] : null;
+  };
+  const out = [pts[0], pts[1], pts[2]];
+  for (let i = 0; i < n - 1; i++) {
+    const L = len(i);
+    if (L > gap) {
+      const t0 = tangent(i);
+      const t1 = tangent(i + 1);
+      if (t0 || t1) {
+        const cx = (X(i + 1) - X(i)) / L, cy = (Y(i + 1) - Y(i)) / L;
+        // Extremo sin dirección propia: la simétrica de la otra punta respecto al tramo (arco), salvo esquina.
+        const mirror = t => {
+          const k = 2 * (t[0] * cx + t[1] * cy);
+          return [k * cx - t[0], k * cy - t[1]];
+        };
+        const a = t0 || (i === 0 ? mirror(t1) : [cx, cy]);
+        const b = t1 || (i === n - 2 ? mirror(t0) : [cx, cy]);
+        const steps = Math.min(24, Math.ceil(L / gap));
+        for (let k = 1; k < steps; k++) {
+          const u = k / steps, u2 = u * u, u3 = u2 * u;
+          const h0 = 2 * u3 - 3 * u2 + 1, h1 = u3 - 2 * u2 + u, h2 = 3 * u2 - 2 * u3, h3 = u3 - u2;
+          out.push(
+            h0 * X(i) + h1 * L * a[0] + h2 * X(i + 1) + h3 * L * b[0],
+            h0 * Y(i) + h1 * L * a[1] + h2 * Y(i + 1) + h3 * L * b[1],
+            pts[i * 3 + 2] * (1 - u) + pts[i * 3 + 5] * u
+          );
+        }
+      }
+    }
+    out.push(pts[i * 3 + 3], pts[i * 3 + 4], pts[i * 3 + 5]);
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------------------
 // Pluma / subrayador
 // ---------------------------------------------------------------------------
@@ -156,6 +215,12 @@ export class PenTool {
     this.scheduleRender();
   }
 
+  /** Muestras del trazo sin tramos rectos (junto a una regla o con grosor según la velocidad, tal cual). */
+  smooth(s) {
+    if (this.guide || (s.np && BRUSHES[s.t]?.simulate)) return s.pts;
+    return fillSparse(s.pts, CURVE_GAP_PX / this.ctx.viewer.zoom);
+  }
+
   scheduleRender() {
     if (this.raf) return;
     this.raf = requestAnimationFrame(() => {
@@ -179,6 +244,7 @@ export class PenTool {
       if (this.snapEdit) drawSnapLabel(viewer, pageIndex, this.snapEdit);
       return;
     }
+    s = { ...s, pts: this.smooth(s) };
     withPageClip(viewer, pageIndex, c => {
       if (s.pts.length === 3) {
         // Un solo punto: dibujar un punto visible.
@@ -216,7 +282,7 @@ export class PenTool {
       const dy = lastPoint.y - live.pts[n - 2];
       if (dx * dx + dy * dy >= this.minDist * this.minDist) live.pts.push(lastPoint.x, lastPoint.y, live.pts[n - 1]);
     }
-    let pts = live.pts;
+    let pts = this.smooth(live);
     if (pts.length === 3) pts = [pts[0], pts[1], pts[2], pts[0] + 0.05, pts[1] + 0.05, pts[2]];
     const extra = {};
     if (live.th !== undefined) extra.th = live.th;

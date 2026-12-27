@@ -40,6 +40,8 @@ export async function diagnosticText(app) {
     `Persistente: ${app.persisted}`,
     `Uso: ${formatBytes(est.usage || 0)} / ${formatBytes(est.quota || 0)}`,
     `Datos: ${JSON.stringify(counts)}`,
+    'Últimos trazos con lápiz (ms · muestras · eventos raw/move · recuperadas):',
+    ...(await import('../editor/input.js').then(m => m.penStats.map(p => `  ${p.ms} · ${p.pts} · ${p.raw}/${p.move} · ${p.recovered}`)).catch(() => [])),
     'Registro de ajustes:',
     ...(await import('./toolhistory.js').then(m => m.settingsLog()).catch(() => [])).slice(-15)
   ].join('\n');

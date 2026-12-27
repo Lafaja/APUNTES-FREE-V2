@@ -19,6 +19,9 @@ const PALM_SIZE = 45;
 const PEN_HOVER_MS = 350;
 const PALM_UNDO_MS = 1500;
 
+/** Últimos trazos con lápiz (solo en memoria): cuántas muestras llegaron y por qué vía. Va en el diagnóstico. */
+export const penStats = [];
+
 export class InputController {
   constructor(viewer, editor) {
     this.viewer = viewer;
@@ -186,8 +189,7 @@ export class InputController {
       return;
     }
     this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: performance.now() });
-    // El levantar del dedo llega siempre aquí aunque la página que tocó se desmonte o el dedo salga.
-    try { this.el.setPointerCapture(e.pointerId); } catch {}
+    // Sin setPointerCapture para los dedos (ni la palma): si su «levantar» no llega aquí, lo recoge `_winUp`.
 
     if (this.touches.size === 1) {
       this.multiTap = { count: 1, t0: performance.now(), maxCount: 1, moved: false, x: e.clientX, y: e.clientY };
@@ -227,6 +229,7 @@ export class InputController {
     const d = this.drawPointer;
     if (!d || e.pointerId !== d.id) return;
     d.raw = true;
+    d.stats.raw++;
     this.moveDraw(e, false); // la predicción anterior queda atrás: se descarta
   }
 
@@ -234,12 +237,9 @@ export class InputController {
     const type = e.pointerType || 'mouse';
     const d = this.drawPointer;
     if (d && e.pointerId === d.id) {
-      // Con pointerrawupdate los puntos ya llegaron; aquí solo se aprovecha la predicción.
-      if (d.raw) {
-        if (d.tool.usesPrediction) d.tool.move([], this.predictedFrom(e, d), e);
-      } else {
-        this.moveDraw(e);
-      }
+      // Con pointerrawupdate casi todos los puntos ya llegaron; moveDraw añade solo los que falten.
+      d.stats.move++;
+      this.moveDraw(e);
       return;
     }
     if (this.mode === 'guide') {
@@ -399,7 +399,7 @@ export class InputController {
     if (!page) return; // aún cargando: se ignora (tarda milisegundos)
     e.preventDefault();
     try { this.el.setPointerCapture(e.pointerId); } catch {}
-    this.drawPointer = { id: e.pointerId, type: e.pointerType || 'mouse', pageIndex: pt.index, tool, pen: e.pointerType === 'pen' };
+    this.drawPointer = { id: e.pointerId, type: e.pointerType || 'mouse', pageIndex: pt.index, tool, pen: e.pointerType === 'pen', lastT: e.timeStamp || 0, stats: { t0: performance.now(), pts: 0, raw: 0, move: 0, recovered: 0 } };
     this.mode = 'draw';
     pdfQueue.pause();
     // Solo la pluma aplaza los repintados (el borrador necesita ver al momento lo que borra).
@@ -436,10 +436,21 @@ export class InputController {
     const events = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : null;
     const list = events && events.length ? events : [e];
     const pts = [];
+    // pointerrawupdate y pointermove traen las mismas muestras: la hora de cada una dice cuáles son nuevas,
+    // así no se repite ninguna y tampoco se pierde si una de las dos vías se salta alguna.
+    const since = d.lastT;
+    const fromMove = e.type === 'pointermove';
     for (const ev of list) {
+      const t = ev.timeStamp || 0;
+      if (d.raw && (t ? t <= since : fromMove)) continue;
       const p = this.pointFromEvent(ev, d.pageIndex);
-      if (p) pts.push(p);
+      if (!p) continue;
+      pts.push(p);
+      if (t > d.lastT) d.lastT = t;
+      if (d.raw && fromMove) d.stats.recovered++;
     }
+    d.stats.pts += pts.length;
+    if (!pts.length && !d.tool.usesPrediction) return;
     const predicted = withPrediction ? this.predictedFrom(e, d) : null;
     if (d.pen) this.penUntil = Date.now() + timing('palmGuardMs');
     d.tool.move(pts, predicted, e);
@@ -461,6 +472,11 @@ export class InputController {
     const d = this.drawPointer;
     if (!d) return;
     d.ending = true;
+    if (d.pen) {
+      const { t0, ...st } = d.stats;
+      penStats.push({ ms: Math.round(performance.now() - t0), ...st });
+      if (penStats.length > 12) penStats.shift();
+    }
     this.drawPointer = null;
     this.mode = 'idle';
     try {

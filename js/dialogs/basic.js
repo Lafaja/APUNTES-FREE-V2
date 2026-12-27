@@ -6,6 +6,7 @@ import { formatDate } from '../core/util.js';
 import { h, iconEl, clear } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { openModal } from '../ui/modal.js';
+import { sizeFields } from './pagesize.js';
 import { FOLDER_COLORS } from '../library/library.js';
 
 function choiceGroup(options, value, onPick, render) {
@@ -46,27 +47,34 @@ export function newNoteDialog() {
   const name = h('input.text-input', { type: 'text', placeholder: 'Nombre del apunte', autocomplete: 'off', enterkeyhint: 'done' });
   const tplWrap = h('div');
   const orientWrap = h('div.field');
+  const customWrap = h('div.field');
+  // Medidas a mano: se recuerdan las últimas; la primera vez, un A4.
+  const custom = { w: def.w > 0 ? def.w : PAPER_SIZES.a4.w, h: def.h > 0 ? def.h : PAPER_SIZES.a4.h, unit: def.unit || 'mm' };
+  const customFields = sizeFields(custom, () => renderTemplates());
+  customWrap.append(h('span', 'Medidas de la hoja'), customFields.el);
   const spacingWrap = h('div.field');
 
   const renderTemplates = () => {
     clear(tplWrap);
-    const size = pageSizeFor(state.size, state.orientation);
+    const size = pageSizeFor(state.size, state.orientation, custom);
     tplWrap.appendChild(choiceGroup(TEMPLATES, state.template, id => {
       state.template = id;
       renderSpacing();
     }, (b, t) => {
       // Vista previa a escala real de la miniatura (si no, las líneas de 1 px desaparecen).
       const pw = size.w > size.h ? 76 : 58;
-      const k = pw / size.w;
+      const k = state.size === 'custom' ? Math.min(76 / size.w, 76 / size.h) : pw / size.w;
       const spacing = Math.max(5, state.spacing * k * 1.6);
       const pv = h('div.tpl-preview', { style: { backgroundColor: state.color, backgroundImage: t.id === 'blank' ? 'none' : paperSvgDataUri({ template: t.id, color: state.color, spacing }, size.w * k, size.h * k) } });
       if (size.w > size.h) pv.classList.add('landscape');
+      if (state.size === 'custom') Object.assign(pv.style, { width: `${Math.max(6, size.w * k)}px`, height: `${Math.max(6, size.h * k)}px` });
       b.append(pv, h('span', t.name));
     }));
   };
   const renderOrient = () => {
     clear(orientWrap);
-    if (state.size === 'infinite' || state.size === 'square') return;
+    customWrap.hidden = state.size !== 'custom';
+    if (state.size === 'custom' || state.size === 'infinite' || state.size === 'square') return;
     orientWrap.append(h('span', 'Orientación'), segmented([
       { id: 'portrait', label: 'Vertical' },
       { id: 'landscape', label: 'Horizontal' }
@@ -88,12 +96,16 @@ export function newNoteDialog() {
     spacingWrap.append(h('span', 'Separación de líneas'), h('div.size-row', slider, val));
   };
 
-  const sizes = Object.entries(PAPER_SIZES).map(([id, p]) => ({ id, ...p }));
+  const sizes = [...Object.entries(PAPER_SIZES).map(([id, p]) => ({ id, ...p })), { id: 'custom', name: 'A medida' }];
   const sizeGroup = choiceGroup(sizes, state.size, id => {
     state.size = id;
     renderOrient();
     renderTemplates();
   }, (b, s) => {
+    if (s.id === 'custom') {
+      b.append(h('div.size-custom-icon', iconEl('ruler')), h('span', s.name));
+      return;
+    }
     const r = s.id === 'infinite' ? 1 : s.w / s.h;
     const hh = 40;
     const w = s.id === 'infinite' ? 40 : Math.round(hh * r);
@@ -119,6 +131,7 @@ export function newNoteDialog() {
   const body = h('div',
     h('label.field', h('span', 'Nombre'), name),
     h('div.field', h('span', 'Tamaño'), sizeGroup),
+    customWrap,
     orientWrap,
     h('div.field', h('span', 'Plantilla'), tplWrap),
     h('div.field', h('span', 'Color del papel'), colors),
@@ -132,11 +145,12 @@ export function newNoteDialog() {
     enterValue: () => build(),
     buttons: [
       { label: 'Cancelar', value: null, variant: 'btn-ghost' },
-      { label: 'Crear apunte', value: () => build(), variant: 'btn-primary' }
+      { label: 'Crear apunte', value: () => build(), variant: 'btn-primary', onClick: () => state.size !== 'custom' || customFields.valid() }
     ]
   });
   function build() {
-    const paper = { size: state.size, orientation: state.orientation, template: state.template, color: state.color, spacing: state.spacing };
+    if (state.size === 'custom' && !customFields.valid()) return false;
+    const paper = { size: state.size, orientation: state.orientation, template: state.template, color: state.color, spacing: state.spacing, w: custom.w, h: custom.h, unit: custom.unit };
     settings.set('defaultPaper', paper);
     return { name: name.value.trim() || `Apunte ${formatDate(Date.now())}`, paper };
   }

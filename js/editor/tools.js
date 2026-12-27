@@ -465,6 +465,7 @@ export class EraserTool {
     const ops = [];
     for (let i = page.strokes.length - 1; i >= 0; i--) {
       const s = page.strokes[i];
+      if (!session.isEditable(s)) continue;
       if (precision) {
         const frags = splitStrokeByEraser(s, a.x, a.y, b.x, b.y, r);
         if (frags) ops.push({ key: 'strokes', index: i, removed: [s], added: frags });

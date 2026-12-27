@@ -7,6 +7,7 @@ import { renderPageImage } from '../render/thumbs.js';
 import { getOutline } from '../render/pdfnav.js';
 import { TEMPLATES, PAPER_COLORS, paperSvgDataUri } from '../model/paper.js';
 import { formatLength } from '../core/settings.js';
+import { openPageSizeDialog } from './pagesize.js';
 import { createColorPicker } from '../ui/colorpicker.js';
 
 export function openPagesPanel(editor, pane, { tab = 'pages' } = {}) {
@@ -31,7 +32,7 @@ export function openPagesPanel(editor, pane, { tab = 'pages' } = {}) {
     const box = card.querySelector('.pt-box');
     try {
       const page = await session.getPage(id);
-      const c = await renderPageImage(page, 150 * Math.min(2, devicePixelRatio || 1));
+      const c = await renderPageImage(page, 150 * Math.min(2, devicePixelRatio || 1), { layers: session.layers });
       c.style.width = '100%';
       c.style.height = 'auto';
       c.style.display = 'block';
@@ -232,6 +233,7 @@ export function openPagesPanel(editor, pane, { tab = 'pages' } = {}) {
       { label: 'Duplicar', icon: 'copy', disabled: ro, onClick: async () => { await session.duplicatePage(refs[i].id); render(); } },
       { label: 'Mover hacia arriba', icon: 'chevronUp', disabled: ro || i === 0, onClick: () => { session.movePage(i, i - 1); render(); } },
       { label: 'Mover hacia abajo', icon: 'chevronDown', disabled: ro || i === refs.length - 1, onClick: () => { session.movePage(i, i + 1); render(); } },
+      { label: 'Tamaño de la hoja…', icon: 'maximize', disabled: ro, onClick: () => { modal.close(null); openPageSizeDialog(pane, i); } },
       { label: 'Fondo de página…', icon: 'grid', disabled: ro, onClick: () => { modal.close(null); openPageBackgroundDialog(editor, pane, i); } },
       'sep',
       { label: 'Borrar página', icon: 'trash', danger: true, disabled: ro || refs.length <= 1, onClick: async () => { await editor.deletePage(pane, i); render(); } }

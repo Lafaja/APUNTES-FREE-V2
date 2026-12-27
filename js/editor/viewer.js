@@ -8,7 +8,8 @@ import { Emitter } from '../core/events.js';
 import { clamp } from '../core/util.js';
 import { paperSvgDataUri } from '../model/paper.js';
 import { strokeBBox, imageBBox, rectsIntersect } from '../model/stroke.js';
-import { drawStrokes, drawStroke } from '../render/ink.js';
+import { drawGroups, drawStroke } from '../render/ink.js';
+import { visibleGroups } from '../model/layers.js';
 import { getImage, imageEvents } from '../render/images.js';
 import { pdfQueue, renderPdfPage } from '../render/pdf.js';
 import { getPagePositions, matchRects } from '../core/textindex.js';
@@ -357,15 +358,14 @@ class PageView {
     ctx.beginPath();
     ctx.rect(0, 0, p.w, p.h);
     ctx.clip();
-    this.drawImages(ctx, area, hidden);
-    drawStrokes(ctx, p.strokes, area, hidden);
+    drawGroups(ctx, visibleGroups(p, this.viewer.session.layers), area, hidden, (c, images) => this.drawImages(c, images, area, hidden));
     ctx.restore();
     this.fullDirty = false;
     this.dirtyRect = null;
   }
 
-  drawImages(ctx, area, hidden) {
-    for (const img of this.page.images) {
+  drawImages(ctx, images, area, hidden) {
+    for (const img of images) {
       if (hidden && hidden.has(img.id)) continue;
       if (!rectsIntersect(imageBBox(img), area)) continue;
       const bmp = getImage(img.blobId);
@@ -517,6 +517,9 @@ export class DocumentViewer extends Emitter {
         const v = this.views.get(ev.pageId);
         if (v) v.applyBackground();
       }),
+      session.on('layers', ev => {
+        if (ev.repaint) for (const v of this.views.values()) v.invalidate();
+      }),
       session.on('bookmarks', ev => {
         const v = this.views.get(ev.pageId);
         if (v && v.page) v.applyBookmark();
@@ -552,7 +555,13 @@ export class DocumentViewer extends Emitter {
     for (const r of this.session.node.pages) maxW = Math.max(maxW, r.w);
     if (!maxW) return 1;
     // −2 px de margen: con escalados de pantalla (125 %, 150 %…) el ancho real tiene decimales.
-    return clamp((vw - PAD_X * 2 - 2) / maxW, MIN_ZOOM, 1.6);
+    const z = (vw - PAD_X * 2 - 2) / maxW;
+    return Math.min(z, 1.6);
+  }
+
+  /** Zoom mínimo: 25 %, o menos si la hoja es tan grande que ni así cabe a lo ancho. */
+  minZoom() {
+    return Math.min(MIN_ZOOM, this.fitWidthZoom());
   }
 
   computeLayout(z = this.zoom) {
@@ -840,7 +849,7 @@ export class DocumentViewer extends Emitter {
   /** Zoom inmediato alrededor de un punto de pantalla (zoom manual: sale del modo "ajustar al ancho"). */
   zoomAt(newZoom, { clientX, clientY, fit = false } = {}) {
     this.fitMode = fit;
-    const z = clamp(newZoom, MIN_ZOOM, MAX_ZOOM);
+    const z = clamp(newZoom, this.minZoom(), MAX_ZOOM);
     if (Math.abs(z - this.zoom) < 1e-4) return;
     const anchor = this.captureAnchor(clientX, clientY);
     this.zoom = z;
@@ -868,14 +877,14 @@ export class DocumentViewer extends Emitter {
   /** Inicio de pellizco: coordenadas de pantalla del punto focal y distancia entre dedos. */
   pinchStart(fx, fy, dist) {
     const anchor = this.captureAnchor(fx, fy);
-    this._pinch = { z0: this.zoom, d0: Math.max(10, dist), anchor, sl0: this.scroll.scrollLeft, st0: this.scroll.scrollTop, k: 1, fx0: anchor.fx, fy0: anchor.fy };
+    this._pinch = { min: this.minZoom(), z0: this.zoom, d0: Math.max(10, dist), anchor, sl0: this.scroll.scrollLeft, st0: this.scroll.scrollTop, k: 1, fx0: anchor.fx, fy0: anchor.fy };
     this.stage.style.willChange = 'transform';
   }
 
   pinchMove(fx, fy, dist) {
     const p = this._pinch;
     if (!p) return;
-    const z = clamp(p.z0 * (dist / p.d0), MIN_ZOOM, MAX_ZOOM);
+    const z = clamp(p.z0 * (dist / p.d0), p.min, MAX_ZOOM);
     const k = z / p.z0;
     p.k = k;
     const r = this.scroll.getBoundingClientRect();
@@ -897,7 +906,7 @@ export class DocumentViewer extends Emitter {
     if (!p) return;
     this._pinch = null;
     if (Math.abs(p.k - 1) > 0.01) this.fitMode = false;
-    const z = clamp(p.z0 * p.k, MIN_ZOOM, MAX_ZOOM);
+    const z = clamp(p.z0 * p.k, p.min, MAX_ZOOM);
     this.stage.style.transform = '';
     this.stage.style.willChange = '';
     const f = p.f || { x: p.fx0, y: p.fy0 };
@@ -1068,7 +1077,7 @@ export class DocumentViewer extends Emitter {
 
   restoreView(view) {
     if (view && Number.isFinite(view.zoom) && !view.fit) {
-      this.zoom = clamp(view.zoom, MIN_ZOOM, MAX_ZOOM);
+      this.zoom = clamp(view.zoom, this.minZoom(), MAX_ZOOM);
       this.fitMode = false;
     } else {
       this.zoom = this.fitWidthZoom();

@@ -1,4 +1,4 @@
-// Diálogo de exportación: PDF (vectorial) o imágenes PNG, con rango de páginas.
+// Diálogo de exportación: PDF (vectorial) o imágenes JPG o PNG, con rango de páginas.
 
 import { h, iconEl, clear } from '../ui/dom.js';
 import { openModal } from '../ui/modal.js';
@@ -55,7 +55,7 @@ export function openExportDialog(session, currentPage = 0) {
   const scaleWrap = h('div.field');
   const renderScale = () => {
     clear(scaleWrap);
-    if (state.format !== 'png') return;
+    if (state.format === 'pdf') return;
     scaleWrap.append(h('span', 'Resolución'), seg([{ id: 1, label: 'Normal' }, { id: 2, label: 'Alta' }, { id: 3, label: 'Máxima' }], 'scale'));
   };
   renderScale();
@@ -66,7 +66,7 @@ export function openExportDialog(session, currentPage = 0) {
   const resultBox = h('div');
 
   const body = h('div',
-    h('div.field', h('span', 'Formato'), seg([{ id: 'pdf', label: 'PDF', icon: 'fileText' }, { id: 'png', label: 'Imagen PNG', icon: 'image' }], 'format', renderScale)),
+    h('div.field', h('span', 'Formato'), seg([{ id: 'pdf', label: 'PDF', icon: 'fileText' }, { id: 'jpg', label: 'Imagen JPG', icon: 'image' }, { id: 'png', label: 'Imagen PNG', icon: 'image' }], 'format', renderScale)),
     h('div.field', h('span', 'Páginas'), seg([
       { id: 'all', label: `Todas (${total})` },
       { id: 'current', label: `Actual (${currentPage + 1})` },
@@ -126,17 +126,18 @@ export function openExportDialog(session, currentPage = 0) {
       } else {
         status.textContent = 'Generando imágenes…';
         const images = [];
+        const mime = state.format === 'jpg' ? 'image/jpeg' : 'image/png';
         let d = 0;
         for (const i of indices) {
           const page = await session.getPage(session.node.pages[i].id);
-          const canvas = await renderPageImage(page, page.w * state.scale, { withBackground: state.withBackground });
-          images.push({ blob: await canvasToBlob(canvas, 'image/png'), name: `${baseName} - pág ${i + 1}.png` });
+          const canvas = await renderPageImage(page, page.w * state.scale, { withBackground: state.withBackground, layers: session.layers });
+          images.push({ blob: await canvasToBlob(canvas, mime, 0.92), name: `${baseName} - pág ${i + 1}.${state.format}` });
           canvas.width = canvas.height = 0;
           d++;
           bar.style.width = `${Math.round((d / indices.length) * 100)}%`;
           status.textContent = `Generando imágenes… ${d} de ${indices.length}`;
         }
-        if (images.length === 1) result = { blob: images[0].blob, name: images[0].name, type: 'image/png' };
+        if (images.length === 1) result = { blob: images[0].blob, name: images[0].name, type: mime };
         else {
           const sink = blobSink();
           const zw = new ZipWriter(sink);

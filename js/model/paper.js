@@ -43,7 +43,24 @@ export const DEFAULT_PAPER = Object.freeze({
   spacing: 28
 });
 
-export function pageSizeFor(sizeKey, orientation) {
+/** Unidades para escribir el tamaño de la hoja (px de página por unidad). */
+export const SIZE_UNITS = {
+  mm: { name: 'Milímetros', label: 'mm', px: PX_PER_MM, decimals: 1 },
+  cm: { name: 'Centímetros', label: 'cm', px: PX_PER_MM * 10, decimals: 2 },
+  in: { name: 'Pulgadas', label: 'in', px: 96, decimals: 2 },
+  px: { name: 'Píxeles', label: 'px', px: 1, decimals: 0 }
+};
+export const PAGE_MIN = 20 * PX_PER_MM;
+export const PAGE_MAX = 2000 * PX_PER_MM;
+
+/** Lado de página válido (px con 2 decimales, para que 100 mm sean 100 mm exactos). */
+export function clampPageSide(v) {
+  return Math.round(Math.min(PAGE_MAX, Math.max(PAGE_MIN, v)) * 100) / 100;
+}
+
+/** `custom` = { w, h } en px, para el tamaño 'custom' (medidas escritas a mano). */
+export function pageSizeFor(sizeKey, orientation, custom = null) {
+  if (sizeKey === 'custom' && custom && custom.w > 0 && custom.h > 0) return { w: clampPageSide(custom.w), h: clampPageSide(custom.h) };
   const p = PAPER_SIZES[sizeKey] || PAPER_SIZES.a4;
   if (sizeKey === 'infinite') return { w: p.w, h: p.h };
   return orientation === 'landscape' ? { w: p.h, h: p.w } : { w: p.w, h: p.h };

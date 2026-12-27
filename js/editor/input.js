@@ -391,6 +391,10 @@ export class InputController {
       if (e.pointerType === 'touch') this.beginPan(e);
       return;
     }
+    if (tool.modifies && !this.editor.checkLayer(this.viewer.session)) {
+      if (e.pointerType === 'touch') this.beginPan(e);
+      return;
+    }
     const pt = this.pointFromEvent(e, -1);
     if (!pt) return;
     const pageRef = this.viewer.session.node.pages[pt.index];

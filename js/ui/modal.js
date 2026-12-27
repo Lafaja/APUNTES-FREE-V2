@@ -22,7 +22,8 @@ function onKey(e) {
     const tag = (e.target && e.target.tagName) || '';
     if (tag === 'TEXTAREA' || tag === 'BUTTON') return;
     e.preventDefault();
-    top.close(typeof top.enterValue === 'function' ? top.enterValue() : top.enterValue);
+    const value = typeof top.enterValue === 'function' ? top.enterValue() : top.enterValue;
+    if (value !== false) top.close(value); // false = falta algo por corregir: no se cierra
   }
 }
 

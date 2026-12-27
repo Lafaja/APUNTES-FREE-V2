@@ -9,6 +9,7 @@ import * as repo from '../core/repo.js';
 import { uid, debounce, cleanName } from '../core/util.js';
 import { normalizeStroke, normalizeImage, strokeBBox, imageBBox, unionRect } from './stroke.js';
 import { normalizeBg } from './paper.js';
+import { MAX_LAYERS, layerOf, newLayer, normalizeLayers, setItemLayer } from './layers.js';
 
 const SAVE_DELAY = 400;
 const SAVE_MAX_WAIT = 2000;
@@ -54,6 +55,7 @@ export class DocSession extends Emitter {
     super();
     this.id = node.id;
     this.node = node;
+    this.layers = normalizeLayers(node.layers);
     this.pages = new Map(); // pageId -> registro en memoria
     this.loading = new Map(); // pageId -> Promise
     this.dirtyPages = new Set();
@@ -218,7 +220,11 @@ export class DocSession extends Emitter {
   addStrokes(pageId, strokes, info = {}) {
     const page = this.pages.get(pageId);
     if (!page || !strokes.length) return;
-    const allOnTop = strokes.every(s => s.t !== 'highlighter');
+    const layer = this.activeLayer;
+    for (const s of strokes) setItemLayer(s, layer.id);
+    // Vía rápida: lo nuevo queda encima de todo (sin capas visibles por encima ni opacidad de capa).
+    const top = layer.opacity === 1 && !this.layers.slice(this.layers.indexOf(layer) + 1).some(l => !l.hidden);
+    const allOnTop = top && strokes.every(s => s.t !== 'highlighter');
     this.commit(pageId, [{ key: 'strokes', index: page.strokes.length, removed: [], added: strokes }], {
       ...info,
       fastAdd: allOnTop ? strokes : null
@@ -228,6 +234,7 @@ export class DocSession extends Emitter {
   addImages(pageId, images, info = {}) {
     const page = this.pages.get(pageId);
     if (!page || !images.length) return;
+    for (const i of images) setItemLayer(i, this.activeLayer.id);
     this.commit(pageId, [{ key: 'images', index: page.images.length, removed: [], added: images }], info);
   }
 
@@ -409,6 +416,21 @@ export class DocSession extends Emitter {
     this._pushHistory({ type: 'custom', label: 'Fondo', undo: () => apply('before'), redo: () => apply('after') });
   }
 
+  /** Cambia el tamaño de varias páginas en un solo paso de deshacer. Devuelve cuántas han cambiado. */
+  async setPagesSize(pageIds, w, h) {
+    if (this.readOnly) return 0;
+    const before = [];
+    for (const id of pageIds) {
+      const page = await this.getPage(id);
+      if (page && (page.w !== w || page.h !== h)) before.push({ id, w: page.w, h: page.h });
+    }
+    if (!before.length) return 0;
+    const redo = () => before.forEach(b => this.resizePage(b.id, w, h));
+    redo();
+    this._pushHistory({ type: 'custom', label: 'Tamaño de la hoja', undo: () => before.forEach(b => this.resizePage(b.id, b.w, b.h)), redo });
+    return before.length;
+  }
+
   /** Cambia el tamaño de una página (pizarra infinita). No entra en el historial. */
   resizePage(pageId, w, h) {
     const page = this.pages.get(pageId);
@@ -436,6 +458,123 @@ export class DocSession extends Emitter {
     this.node.view = view;
     this.nodeDirty = true;
     this._scheduleSave();
+  }
+
+  // ---------------- Capas (las mismas en todas las páginas) ----------------
+
+  /** Capa en la que se escribe. */
+  get activeLayer() {
+    return this.layers.find(l => l.id === this.node.activeLayer) || this.layers[this.layers.length - 1];
+  }
+
+  /** ¿Se puede tocar este elemento? Solo los de la capa activa, si se ve y no está bloqueada. */
+  isEditable(item) {
+    const l = this.activeLayer;
+    return !l.hidden && !l.locked && layerOf(item, this.layers) === l;
+  }
+
+  setActiveLayer(id) {
+    if (!this.layers.some(l => l.id === id) || this.activeLayer.id === id) return;
+    this.node.activeLayer = id;
+    this.nodeDirty = true; // no es un cambio del contenido: se guarda con el siguiente guardado
+    this.emit('layers', {});
+  }
+
+  _setLayers(layers, repaint = true) {
+    const active = this.activeLayer.id;
+    this.layers = normalizeLayers(layers);
+    this.node.layers = this.layers;
+    this.node.activeLayer = this.layers.some(l => l.id === active) ? active : this.activeLayer.id;
+    this.nodeDirty = true;
+    this._markChanged();
+    this.emit('layers', { repaint });
+  }
+
+  /** Añade una capa encima de la activa y pasa a escribir en ella. */
+  addLayer() {
+    if (this.readOnly || this.layers.length >= MAX_LAYERS) return null;
+    const layer = newLayer(this.layers);
+    const list = [...this.layers];
+    list.splice(list.indexOf(this.activeLayer) + 1, 0, layer);
+    this.node.activeLayer = layer.id;
+    this.layers = list;
+    this._setLayers(list, false);
+    return layer;
+  }
+
+  /** Cambia nombre, visibilidad, bloqueo u opacidad (no entra en el historial de deshacer). */
+  updateLayer(id, patch) {
+    if (this.readOnly) return;
+    this._setLayers(this.layers.map(l => (l.id === id ? { ...l, ...patch } : l)), 'hidden' in patch || 'opacity' in patch);
+  }
+
+  moveLayer(id, to) {
+    const from = this.layers.findIndex(l => l.id === id);
+    if (this.readOnly || from < 0 || to < 0 || to >= this.layers.length || to === from) return;
+    const list = [...this.layers];
+    list.splice(to, 0, list.splice(from, 1)[0]);
+    this._setLayers(list);
+  }
+
+  async countLayerItems(id) {
+    let n = 0;
+    for (const page of await this.loadAllPages()) {
+      for (const key of ['strokes', 'images']) n += page[key].filter(o => layerOf(o, this.layers).id === id).length;
+    }
+    return n;
+  }
+
+  /**
+   * Elimina una capa en todas las páginas. Con `moveTo`, lo que contiene pasa a esa capa (por encima
+   * de lo que ya hubiera en ella); sin él, se borra. Un solo paso de deshacer.
+   */
+  async deleteLayer(id, moveTo = null) {
+    if (this.readOnly || this.layers.length < 2) return;
+    const pages = await this.loadAllPages();
+    const index = this.layers.findIndex(l => l.id === id);
+    if (index < 0) return;
+    const layer = this.layers[index];
+    const wasActive = this.activeLayer === layer;
+    const changes = [];
+    for (const page of pages) {
+      const ops = [];
+      for (const key of ['strokes', 'images']) {
+        const mine = page[key].filter(o => layerOf(o, this.layers) === layer);
+        if (!mine.length) continue;
+        const rest = page[key].filter(o => !mine.includes(o));
+        // Copias con la otra capa: los elementos del historial no se modifican.
+        const moved = moveTo ? mine.map(o => setItemLayer({ ...o }, moveTo)) : [];
+        ops.push({ key, index: 0, removed: [...page[key]], added: [...rest, ...moved] });
+      }
+      if (ops.length) changes.push({ pageId: page.id, ops });
+    }
+    const apply = reverse => {
+      for (const c of changes) {
+        const page = this.pages.get(c.pageId);
+        if (!page) continue;
+        const rect = this._applyOps(page, c.ops, reverse);
+        this._touchPage(c.pageId);
+        this.emit('page-change', { pageId: c.pageId, rect, origin: null, fastAdd: null });
+      }
+    };
+    const redo = () => {
+      apply(false);
+      if (moveTo && this.activeLayer.id === id) this.node.activeLayer = moveTo;
+      this._setLayers(this.layers.filter(l => l.id !== id));
+    };
+    redo();
+    this._pushHistory({
+      type: 'custom',
+      label: 'Eliminar capa',
+      undo: () => {
+        apply(true);
+        const list = [...this.layers];
+        list.splice(Math.min(index, list.length), 0, layer);
+        this._setLayers(list);
+        if (wasActive) this.setActiveLayer(id);
+      },
+      redo
+    });
   }
 
   // ---------------- Marcadores de página ----------------

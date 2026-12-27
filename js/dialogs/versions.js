@@ -59,7 +59,7 @@ export async function openVersionsDialog(app, docId, session) {
       repo.loadVersionPages({ pageKeys: v.pageKeys.slice(0, 1) }).then(async pages => {
         if (!pages[0] || !thumb.isConnected) return;
         const page = normalizePageRecord(pages[0], null, docId);
-        const c = await renderPageImage(page, 108);
+        const c = await renderPageImage(page, 108, { layers: v.node.layers });
         c.style.maxWidth = '54px';
         c.style.maxHeight = '70px';
         c.style.boxShadow = 'var(--page-shadow)';

@@ -341,6 +341,42 @@ export function drawStrokes(ctx, strokes, clip = null, skip = null) {
   ctx.restore();
 }
 
+/**
+ * Dibuja el contenido por capas (ver visibleGroups). `drawImages(ctx, images)` pinta las imágenes de
+ * una capa. Una capa semitransparente se pinta aparte y se funde entera: donde se cruzan dos trazos
+ * de la misma capa no se oscurece.
+ */
+export function drawGroups(ctx, groups, area, skip, drawImages) {
+  for (const { layer, strokes, images } of groups) {
+    const paint = c => {
+      drawImages(c, images);
+      drawStrokes(c, strokes, area, skip);
+    };
+    if (layer.opacity >= 1) {
+      paint(ctx);
+      continue;
+    }
+    const t = ctx.getTransform();
+    const x0 = Math.max(0, Math.floor(area.minX * t.a + t.e));
+    const y0 = Math.max(0, Math.floor(area.minY * t.d + t.f));
+    const x1 = Math.min(ctx.canvas.width, Math.ceil(area.maxX * t.a + t.e));
+    const y1 = Math.min(ctx.canvas.height, Math.ceil(area.maxY * t.d + t.f));
+    if (x1 <= x0 || y1 <= y0) continue;
+    const tmp = document.createElement('canvas');
+    tmp.width = x1 - x0;
+    tmp.height = y1 - y0;
+    const c = tmp.getContext('2d');
+    c.setTransform(t.a, 0, 0, t.d, t.e - x0, t.f - y0);
+    paint(c);
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = layer.opacity;
+    ctx.drawImage(tmp, x0, y0);
+    ctx.restore();
+    tmp.width = tmp.height = 0;
+  }
+}
+
 /** Dibuja un trazo "en vivo" (aún sin terminar) a partir de puntos planos; no usa caché. */
 export function drawLiveStroke(ctx, s) {
   if (s.t === 'shape' || isDashedInk(s)) {

@@ -1,7 +1,8 @@
 // Renderizado de una página completa a imagen (miniaturas, panel de páginas, exportar imagen).
 
 import { drawPaper } from '../model/paper.js';
-import { drawStrokes } from './ink.js';
+import { drawGroups } from './ink.js';
+import { normalizeLayers, visibleGroups } from '../model/layers.js';
 import { renderPdfPage } from './pdf.js';
 import { loadImage } from './images.js';
 import * as repo from '../core/repo.js';
@@ -10,7 +11,7 @@ import * as repo from '../core/repo.js';
  * Dibuja una página (registro completo) en un canvas nuevo de `targetWidth` píxeles de ancho.
  * Nunca falla por un PDF o imagen dañados: dibuja lo que pueda.
  */
-export async function renderPageImage(page, targetWidth, { withBackground = true, signal = null, maxPixels = 40e6, region = null } = {}) {
+export async function renderPageImage(page, targetWidth, { withBackground = true, signal = null, maxPixels = 40e6, region = null, layers = undefined } = {}) {
   let scale = targetWidth / page.w;
   if (page.w * page.h * scale * scale > maxPixels) scale = Math.sqrt(maxPixels / (page.w * page.h));
   // `region` {x,y,w,h} en coordenadas de página: solo esa zona (capturas). Sin ella, la página entera.
@@ -47,18 +48,31 @@ export async function renderPageImage(page, targetWidth, { withBackground = true
   ctx.beginPath();
   ctx.rect(0, 0, page.w, page.h);
   ctx.clip();
-  for (const img of page.images || []) {
-    try {
-      const bmp = await loadImage(img.blobId);
-      ctx.save();
-      ctx.translate(img.x + img.w / 2, img.y + img.h / 2);
-      if (img.rot) ctx.rotate((img.rot * Math.PI) / 180);
-      if (img.crop) ctx.drawImage(bmp, img.crop.x, img.crop.y, img.crop.w, img.crop.h, -img.w / 2, -img.h / 2, img.w, img.h);
-      else ctx.drawImage(bmp, -img.w / 2, -img.h / 2, img.w, img.h);
-      ctx.restore();
-    } catch {}
+  const groups = visibleGroups(page, normalizeLayers(layers));
+  const bitmaps = new Map();
+  for (const g of groups) {
+    for (const img of g.images) {
+      if (bitmaps.has(img.blobId)) continue;
+      try {
+        bitmaps.set(img.blobId, await loadImage(img.blobId));
+      } catch {}
+    }
   }
-  drawStrokes(ctx, page.strokes || []);
+  drawGroups(ctx, groups, { minX: r.x, minY: r.y, maxX: r.x + r.w, maxY: r.y + r.h }, null, (c, images) => {
+    for (const img of images) {
+      const bmp = bitmaps.get(img.blobId);
+      if (!bmp) continue;
+      try {
+        c.save();
+        c.translate(img.x + img.w / 2, img.y + img.h / 2);
+        if (img.rot) c.rotate((img.rot * Math.PI) / 180);
+        if (img.crop) c.drawImage(bmp, img.crop.x, img.crop.y, img.crop.w, img.crop.h, -img.w / 2, -img.h / 2, img.w, img.h);
+        else c.drawImage(bmp, -img.w / 2, -img.h / 2, img.w, img.h);
+      } catch {} finally {
+        c.restore();
+      }
+    }
+  });
   ctx.restore();
   return canvas;
 }
@@ -72,7 +86,7 @@ export function canvasToBlob(canvas, type = 'image/jpeg', quality = 0.85) {
 /** Genera y guarda la miniatura de la primera página de un documento. */
 export async function updateThumbnail(node, firstPage) {
   if (!node || !firstPage) return;
-  const canvas = await renderPageImage(firstPage, 300);
+  const canvas = await renderPageImage(firstPage, 300, { layers: node.layers });
   const blob = await canvasToBlob(canvas, 'image/jpeg', 0.82);
   canvas.width = canvas.height = 0;
   const data = await blob.arrayBuffer();

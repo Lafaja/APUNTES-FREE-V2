@@ -521,6 +521,9 @@ export async function restoreVersion(versionId) {
     name: version.node.name || current.name,
     // Marcadores tal como estaban en esa versión (si la versión es anterior a los marcadores, los actuales).
     bookmarks: (Array.isArray(version.node.bookmarks) ? version.node.bookmarks : current.bookmarks || []).filter(id => keepIds.has(id)),
+    // Capas de esa versión (si es anterior a las capas, una sola).
+    layers: version.node.layers,
+    activeLayer: version.node.activeLayer,
     pages: restoredPages.map(p => ({ id: p.id, w: p.w, h: p.h })),
     updatedAt: now,
     rev: (current.rev || 0) + 1

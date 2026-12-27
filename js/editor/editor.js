@@ -17,6 +17,8 @@ import { DocSearch } from './search.js';
 import { DocTabs } from './tabs.js';
 import { importImageFile, loadImage } from '../render/images.js';
 import { cropDialog } from '../dialogs/crop.js';
+import { openLayersPanel } from './layerspanel.js';
+import { visibleGroups } from '../model/layers.js';
 import { updateThumbnail, renderPageImage, canvasToBlob } from '../render/thumbs.js';
 import { renderChartCanvas, chartPixelSize } from '../render/chart.js';
 import { chartDialog } from '../dialogs/chart.js';
@@ -164,6 +166,10 @@ export class Editor {
           this.updateSearchButton();
           this.updateBookmarkButton();
         }
+      }),
+      session.on('layers', () => {
+        if (this.selection.sel && this.selection.sel.viewer.session === session) this.selection.clear();
+        if (pane.session === this.session) this.updateLayerButton();
       }),
       session.on('bookmarks', () => {
         if (pane.session === this.session) this.updateBookmarkButton();
@@ -353,6 +359,7 @@ export class Editor {
     this.updateSearchButton();
     this.updateDualButton();
     this.updateBookmarkButton();
+    this.updateLayerButton();
     this.toolbar.syncDisabled();
     this.tabs.render();
     if (this.search.isOpen()) this.search.onPaneChange();
@@ -594,6 +601,7 @@ export class Editor {
     $('#btn-ed-finger').addEventListener('click', () => this.toggleFinger());
     $('#btn-ed-search').addEventListener('click', () => this.search.toggle());
     $('#btn-ed-dual').addEventListener('click', e => this.dualMenu(e.currentTarget));
+    $('#btn-ed-layers').addEventListener('click', e => openLayersPanel(this, e.currentTarget));
     $('#btn-ed-bookmark').addEventListener('click', () => this.toggleBookmark());
     this.bindFullscreen();
     $('#btn-ed-pages').addEventListener('click', () => this.openPagesPanel());
@@ -685,6 +693,29 @@ export class Editor {
   }
 
   onHover() {}
+
+  /** ¿Se puede escribir en la capa activa? Si está oculta o bloqueada, avisa y ofrece arreglarlo. */
+  checkLayer(session = this.session) {
+    const l = session.activeLayer;
+    if (!l.hidden && !l.locked) return true;
+    if (performance.now() - (this._layerWarnAt || -1e9) > 3000) {
+      this._layerWarnAt = performance.now();
+      toast(`La capa «${l.name}» está ${l.hidden ? 'oculta' : 'bloqueada'}`, {
+        type: 'warn',
+        action: { label: l.hidden ? 'Mostrar' : 'Desbloquear', fn: () => session.updateLayer(l.id, l.hidden ? { hidden: false } : { locked: false }) }
+      });
+    }
+    return false;
+  }
+
+  updateLayerButton() {
+    const s = this.session;
+    const b = $('#btn-ed-layers');
+    const name = $('#ed-layer-name');
+    name.hidden = !s || s.layers.length < 2;
+    name.textContent = s ? s.activeLayer.name : '';
+    b.title = name.hidden ? 'Capas' : `Capas · escribiendo en «${name.textContent}»`;
+  }
 
   flashReadOnly() {
     toast('Documento en solo lectura (está abierto en otra ventana)', { type: 'warn' });
@@ -848,7 +879,7 @@ export class Editor {
       return { w: refPage.w, h: refPage.h, bg: { ...refPage.bg } };
     }
     // Página en blanco para un documento PDF: tamaño de la página actual y papel predeterminado.
-    const size = ref ? { w: ref.w, h: ref.h } : pageSizeFor(paper.size, paper.orientation);
+    const size = ref ? { w: ref.w, h: ref.h } : pageSizeFor(paper.size, paper.orientation, paper);
     return { w: size.w, h: size.h, bg: normalizeBg({ template: paper.template || 'blank', color: paper.color || '#ffffff', spacing: paper.spacing || 28 }) };
   }
 
@@ -918,16 +949,17 @@ export class Editor {
     const s = pane.session;
     const ref = s.node.pages[this.currentPageIndex(pane)];
     const page = await s.getPage(ref.id);
-    if (!page.strokes.length && !page.images.length) {
-      toast('La página ya está vacía', { type: 'info' });
+    // Lo que hay en capas ocultas o bloqueadas no se toca.
+    const many = s.layers.length > 1;
+    const ids = o => visibleGroups(page, s.layers).filter(g => !g.layer.locked).flatMap(g => g[o]).map(x => x.id);
+    const ops = [...s.opsForRemoval(page, 'strokes', ids('strokes')), ...s.opsForRemoval(page, 'images', ids('images'))];
+    if (!ops.length) {
+      toast(many ? 'No hay nada que borrar en las capas visibles y sin bloquear' : 'La página ya está vacía', { type: 'info' });
       return;
     }
-    const ok = await confirmDialog('Se borrarán todos los trazos e imágenes de esta página. Puedes deshacerlo.', { title: '¿Borrar la página entera?', confirmLabel: 'Borrar todo', danger: true });
+    const ok = await confirmDialog(many ? 'Se borrarán los trazos e imágenes de esta página en todas las capas visibles y sin bloquear. Puedes deshacerlo.' : 'Se borrarán todos los trazos e imágenes de esta página. Puedes deshacerlo.', { title: '¿Borrar la página entera?', confirmLabel: 'Borrar todo', danger: true });
     if (!ok) return;
     this.selection.clear();
-    const ops = [];
-    if (page.strokes.length) ops.push({ key: 'strokes', index: 0, removed: [...page.strokes], added: [] });
-    if (page.images.length) ops.push({ key: 'images', index: 0, removed: [...page.images], added: [] });
     s.commit(ref.id, ops, { label: 'Borrar página' });
     toast('Página borrada', { type: 'success', action: { label: 'Deshacer', fn: () => this.undo() } });
   }
@@ -946,7 +978,7 @@ export class Editor {
     try {
       const page = await viewer.session.getPage(pageId);
       if (!page) throw new Error('La página no está cargada');
-      canvas = await renderPageImage(page, page.w * scale, { region: rect });
+      canvas = await renderPageImage(page, page.w * scale, { region: rect, layers: viewer.session.layers });
       // PNG para apuntes (trazos nítidos); JPEG si hay PDF o fotos (pesa mucho menos).
       const photo = !!(page.pdf && page.pdf.blobId) || (page.images || []).length > 0;
       const blob = await canvasToBlob(canvas, photo ? 'image/jpeg' : 'image/png', 0.92);
@@ -999,7 +1031,8 @@ export class Editor {
     if (!r) return null;
     const page = r.viewer.session.getPageSync(r.pageId);
     const { x, y, w, h: hh } = r.rect;
-    const strokes = (page ? page.strokes : []).filter(s => {
+    const visible = page ? visibleGroups(page, r.viewer.session.layers).flatMap(g => g.strokes) : [];
+    const strokes = visible.filter(s => {
       const b = strokeBBox(s);
       const cx = (b.minX + b.maxX) / 2, cy = (b.minY + b.maxY) / 2;
       return cx >= x && cx <= x + w && cy >= y && cy <= y + hh;
@@ -1034,7 +1067,7 @@ export class Editor {
   }
 
   async insertChart(pane = this.activePane) {
-    if (!pane || pane.session.readOnly) return;
+    if (!pane || pane.session.readOnly || !this.checkLayer(pane.session)) return;
     if (!pane.session.node.pages.length) {
       toast('Añade una página primero', { type: 'info' });
       return;
@@ -1057,7 +1090,7 @@ export class Editor {
   }
 
   insertImage() {
-    if (!this.session || this.isReadOnly()) return;
+    if (!this.session || this.isReadOnly() || !this.checkLayer()) return;
     const input = h('input', { type: 'file', accept: 'image/*', style: { display: 'none' } });
     document.body.appendChild(input);
     input.addEventListener('change', async () => {
@@ -1070,7 +1103,7 @@ export class Editor {
   }
 
   async insertImageFile(file, pane = this.activePane) {
-    if (!pane || pane.session.readOnly) return;
+    if (!pane || pane.session.readOnly || !this.checkLayer(pane.session)) return;
     const stop = toast('Insertando imagen…', { duration: 0 });
     try {
       let { blobId, width, height } = await importImageFile(file);
@@ -1212,6 +1245,8 @@ export class Editor {
         return { label: on ? 'Quitar marcador' : 'Marcar página', icon: 'bookmark', disabled: ro, onClick: () => this.toggleBookmark(pane, pid) };
       })(),
       { label: 'Añadir página después', icon: 'filePlus', disabled: ro, onClick: () => this.addPage(pane) },
+      { label: 'Añadir página con otro tamaño…', icon: 'filePlus', disabled: ro, onClick: () => this.app.openPageSize(pane, { add: true }) },
+      { label: 'Tamaño de la hoja…', icon: 'maximize', disabled: ro, onClick: () => this.app.openPageSize(pane) },
       { label: 'Fondo de página…', icon: 'grid', disabled: ro, onClick: () => this.app.openPageBackground(this, pane) },
       { label: 'Duplicar página', icon: 'copy', disabled: ro, onClick: () => this.duplicatePage(pane) },
       { label: 'Borrar página', icon: 'trash', danger: true, disabled: ro, onClick: () => this.deletePage(pane) },

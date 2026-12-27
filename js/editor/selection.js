@@ -8,8 +8,10 @@ import {
 import { drawStroke } from '../render/ink.js';
 import { getImage, loadImage } from '../render/images.js';
 import { cropDialog, applyCrop } from '../dialogs/crop.js';
+import { layerOf, setItemLayer } from '../model/layers.js';
 import { h, iconEl } from '../ui/dom.js';
 import { openMenu, openPopover, closePopover } from '../ui/popover.js';
+import { toast } from '../ui/toast.js';
 import { INK_COLORS, timing } from '../core/settings.js';
 
 const HANDLE_R = 9; // radio visual (px de pantalla)
@@ -343,7 +345,7 @@ export class Selection {
     const ref = session.node.pages[pageIndex];
     if (!ref) return;
     const page = session.getPageSync(ref.id);
-    if (!page) return;
+    if (!page || !this.editor.checkLayer(session)) return;
     let dx = offset;
     let dy = offset;
     const bw = cb.bbox.maxX - cb.bbox.minX;
@@ -359,6 +361,7 @@ export class Selection {
     const M = translation(dx, dy);
     const strokes = cb.strokes.map(s => transformStroke(cloneStroke(s, true), M));
     const images = cb.images.map(i => transformImage(cloneImage(i, true), M));
+    for (const o of [...strokes, ...images]) setItemLayer(o, session.activeLayer.id);
     const ops = [];
     if (strokes.length) ops.push({ key: 'strokes', index: page.strokes.length, removed: [], added: strokes });
     if (images.length) ops.push({ key: 'images', index: page.images.length, removed: [], added: images });
@@ -386,6 +389,41 @@ export class Selection {
     }
     if (ops.length) session.commit(s.pageId, ops, { label: toFront ? 'Traer al frente' : 'Enviar al fondo', origin: s.viewer });
     this.redraw();
+  }
+
+  /** Pasa lo seleccionado a otra capa (encima de lo que haya en ella) y sigue en esa capa. */
+  moveToLayer(layerId) {
+    const s = this.sel;
+    if (!s) return;
+    const { viewer, pageId, strokeIds, imageIds } = s;
+    const session = viewer.session;
+    const { page } = this.items();
+    const ops = [];
+    for (const [key, ids] of [['strokes', strokeIds], ['images', imageIds]]) {
+      const moved = page[key].filter(x => ids.has(x.id));
+      if (!moved.length) continue;
+      const rest = page[key].filter(x => !ids.has(x.id));
+      ops.push({ key, index: 0, removed: [...page[key]], added: [...rest, ...moved.map(x => setItemLayer({ ...x }, layerId))] });
+    }
+    this.clear();
+    session.commit(pageId, ops, { label: 'Cambiar de capa', origin: viewer });
+    session.setActiveLayer(layerId);
+    this.set(viewer, pageId, strokeIds, imageIds);
+    this.editor.toast(`Ahora está en la capa «${session.activeLayer.name}»`, 'success');
+  }
+
+  layerMenu(anchor) {
+    const { layers, activeLayer } = this.sel.viewer.session;
+    openMenu(anchor, [
+      { title: 'Mover a la capa' },
+      ...[...layers].reverse().filter(l => l !== activeLayer).map(l => ({
+        label: l.name,
+        icon: 'layers',
+        hint: l.locked ? 'Bloqueada' : l.hidden ? 'Oculta' : '',
+        disabled: l.locked || l.hidden,
+        onClick: () => this.moveToLayer(l.id)
+      }))
+    ]);
   }
 
   /** Vuelve a abrir el editor de la tabla/gráfica seleccionada y la sustituye por la nueva. */
@@ -434,6 +472,7 @@ export class Selection {
       { label: 'Rotar 90° a la izquierda', icon: 'restore', onClick: () => this.rotateBy(-90) },
       { label: 'Traer al frente', icon: 'bringFront', onClick: () => this.reorder(true) },
       { label: 'Enviar al fondo', icon: 'layers', onClick: () => this.reorder(false) },
+      this.sel && this.sel.viewer.session.layers.length > 1 ? { label: 'Mover a otra capa…', icon: 'layers', onClick: () => this.layerMenu(anchor) } : null,
       'sep',
       { label: 'Quitar selección', icon: 'x', onClick: () => this.clear() }
     ]);
@@ -600,9 +639,12 @@ export class LassoTool {
         maxY = Math.max(maxY, poly[i + 1]);
       }
       const box = { minX, minY, maxX, maxY };
-      const strokeIds = new Set(page.strokes.filter(s => strokeInsideLasso(s, poly, box)).map(s => s.id));
-      const imageIds = new Set(page.images.filter(i => imageInsideLasso(i, poly)).map(i => i.id));
-      sel.set(viewer, pageId, strokeIds, imageIds);
+      const session = viewer.session;
+      const strokes = page.strokes.filter(s => strokeInsideLasso(s, poly, box));
+      const images = page.images.filter(i => imageInsideLasso(i, poly));
+      const mine = list => new Set(list.filter(o => session.isEditable(o)).map(o => o.id));
+      sel.set(viewer, pageId, mine(strokes), mine(images));
+      if (!sel.active) this.hintOtherLayer(session, [...strokes, ...images]);
       return;
     }
     if (!sel.sel) return;
@@ -614,37 +656,55 @@ export class LassoTool {
     this.mode = null;
   }
 
-  tapSelect(page, pt) {
+  /** Lo rodeado está en otra capa: decir en cuál y ofrecer pasar a ella. */
+  hintOtherLayer(session, items) {
+    const layer = items.map(o => layerOf(o, session.layers)).find(l => !l.hidden);
+    if (!layer) return;
+    toast(layer.locked ? `Eso está en la capa «${layer.name}», que está bloqueada` : `Eso está en la capa «${layer.name}»`, {
+      type: 'info',
+      action: layer.locked ? null : { label: 'Ir a esa capa', fn: () => session.setActiveLayer(layer.id) }
+    });
+  }
+
+  tapSelect(fullPage, pt) {
     const { viewer, pageId, pageIndex } = this.ctx;
-    const tol = 8 / viewer.zoom;
-    for (let i = page.images.length - 1; i >= 0; i--) {
-      if (imageHitByPoint(page.images[i], pt.x, pt.y)) {
-        this.selection.set(viewer, pageId, new Set(), new Set([page.images[i].id]));
-        return;
-      }
-    }
-    for (let i = page.strokes.length - 1; i >= 0; i--) {
-      const s = page.strokes[i];
-      const b = strokeBBox(s);
-      if (pt.x < b.minX - tol || pt.x > b.maxX + tol || pt.y < b.minY - tol || pt.y > b.maxY + tol) continue;
-      const r = tol + strokeRadius(s);
-      const p = s.pts;
-      for (let k = 0; k < p.length - 3; k += 3) {
-        if (distSqPointSeg(pt.x, pt.y, p[k], p[k + 1], p[k + 3], p[k + 4]) <= r * r) {
-          this.selection.set(viewer, pageId, new Set([s.id]), new Set());
-          return;
-        }
-      }
-      if (p.length === 3 && Math.hypot(pt.x - p[0], pt.y - p[1]) <= r) {
-        this.selection.set(viewer, pageId, new Set([s.id]), new Set());
-        return;
-      }
+    const session = viewer.session;
+    const hit = this.itemAt(fullPage, pt, o => session.isEditable(o));
+    if (hit) {
+      const ids = new Set([hit.id]);
+      this.selection.set(viewer, pageId, hit.blobId ? new Set() : ids, hit.blobId ? ids : new Set());
+      return;
     }
     // Nada debajo: si hay algo copiado, ofrecer pegar aquí.
     if (this.selection.clipboard) {
       const c = viewer.pageToClient(pageIndex, pt.x, pt.y);
       openMenu({ x: c.x, y: c.y }, [{ label: 'Pegar aquí', icon: 'clipboard', onClick: () => this.selection.paste(viewer, pageIndex, pt) }], PASTE_MENU);
+      return;
     }
+    const other = this.itemAt(fullPage, pt, o => !layerOf(o, session.layers).hidden);
+    if (other) this.hintOtherLayer(session, [other]);
+  }
+
+  /** Imagen o trazo (de arriba abajo, primero imágenes) que hay en un punto y cumple `ok`. */
+  itemAt(page, pt, ok) {
+    const { viewer } = this.ctx;
+    const tol = 8 / viewer.zoom;
+    for (let i = page.images.length - 1; i >= 0; i--) {
+      if (ok(page.images[i]) && imageHitByPoint(page.images[i], pt.x, pt.y)) return page.images[i];
+    }
+    for (let i = page.strokes.length - 1; i >= 0; i--) {
+      const s = page.strokes[i];
+      if (!ok(s)) continue;
+      const b = strokeBBox(s);
+      if (pt.x < b.minX - tol || pt.x > b.maxX + tol || pt.y < b.minY - tol || pt.y > b.maxY + tol) continue;
+      const r = tol + strokeRadius(s);
+      const p = s.pts;
+      for (let k = 0; k < p.length - 3; k += 3) {
+        if (distSqPointSeg(pt.x, pt.y, p[k], p[k + 1], p[k + 3], p[k + 4]) <= r * r) return s;
+      }
+      if (p.length === 3 && Math.hypot(pt.x - p[0], pt.y - p[1]) <= r) return s;
+    }
+    return null;
   }
 
   cancel() {

@@ -447,7 +447,7 @@ class App {
     if (!res) return;
     let node;
     try {
-      const size = pageSizeFor(res.paper.size, res.paper.orientation);
+      const size = pageSizeFor(res.paper.size, res.paper.orientation, res.paper);
       const bg = normalizeBg({ template: res.paper.template, color: res.paper.color, spacing: res.paper.spacing });
       ({ node } = await repo.createDocument({
         name: res.name,
@@ -655,6 +655,11 @@ class App {
   async openPagesPanel(editor, pane, opts) {
     const { openPagesPanel } = await import('./dialogs/pages.js');
     await openPagesPanel(editor, pane, opts);
+  }
+
+  async openPageSize(pane, opts) {
+    const { openPageSizeDialog } = await import('./dialogs/pagesize.js');
+    await openPageSizeDialog(pane, pane.viewer.currentPage, opts);
   }
 
   async openPageBackground(editor, pane) {

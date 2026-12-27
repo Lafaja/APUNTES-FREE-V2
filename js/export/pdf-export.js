@@ -8,6 +8,7 @@ import { strokeSpec } from '../render/ink.js';
 import { normalizeBg, templatePrimitives, templateInk, isDarkColor, hexToRgb, PT_PER_PX } from '../model/paper.js';
 import { renderPdfPage } from '../render/pdf.js';
 import { canvasToBlob } from '../render/thumbs.js';
+import { visibleGroups } from '../model/layers.js';
 
 const K = PT_PER_PX;
 
@@ -149,49 +150,51 @@ export async function exportPdf(session, pageIndices, { withBackground = true, o
       }
     }
 
-    // Imágenes insertadas
-    for (const im of page.images || []) {
-      try {
-        const img = await loadImg(im.blobId, im.crop);
-        const w = im.w * K;
-        const hh = im.h * K;
-        const cx = (im.x + im.w / 2) * K;
-        const cy = H - (im.y + im.h / 2) * K;
-        const rot = -(im.rot || 0);
-        const rad = (rot * Math.PI) / 180;
-        // drawImage rota alrededor de (x, y) = esquina inferior izquierda: se calcula para rotar sobre el centro.
-        const x = cx - (w / 2) * Math.cos(rad) + (hh / 2) * Math.sin(rad);
-        const y = cy - (w / 2) * Math.sin(rad) - (hh / 2) * Math.cos(rad);
-        p.drawImage(img, { x, y, width: w, height: hh, rotate: degrees(rot) });
-      } catch (err) {
-        console.warn('Imagen omitida en la exportación', err);
+    // Capas visibles, de abajo arriba (la opacidad de la capa se aplica a cada elemento).
+    for (const { layer, strokes, images } of visibleGroups(page, session.layers)) {
+      // Imágenes insertadas
+      for (const im of images) {
+        try {
+          const img = await loadImg(im.blobId, im.crop);
+          const w = im.w * K;
+          const hh = im.h * K;
+          const cx = (im.x + im.w / 2) * K;
+          const cy = H - (im.y + im.h / 2) * K;
+          const rot = -(im.rot || 0);
+          const rad = (rot * Math.PI) / 180;
+          // drawImage rota alrededor de (x, y) = esquina inferior izquierda: se calcula para rotar sobre el centro.
+          const x = cx - (w / 2) * Math.cos(rad) + (hh / 2) * Math.sin(rad);
+          const y = cy - (w / 2) * Math.sin(rad) - (hh / 2) * Math.cos(rad);
+          p.drawImage(img, { x, y, width: w, height: hh, rotate: degrees(rot), opacity: layer.opacity });
+        } catch (err) {
+          console.warn('Imagen omitida en la exportación', err);
+        }
       }
-    }
 
-    // Tinta: primero subrayadores, después el resto (igual que en pantalla).
-    const strokes = page.strokes || [];
-    for (let pass = 0; pass < 2; pass++) {
-      for (const s of strokes) {
-        const isHl = s.t === 'highlighter';
-        if ((pass === 0) !== isHl) continue;
-        const spec = strokeSpec(s);
-        for (const op of spec.ops) {
-          const d = op.svg();
-          if (!d) continue;
-          const common = { x: 0, y: H, scale: K };
-          if (isHl && !dark) common.blendMode = BlendMode.Multiply;
-          if (op.kind === 'fill') {
-            p.drawSvgPath(d, { ...common, color: color(op.color), opacity: Math.min(1, op.alpha * (isHl && !dark ? 1.35 : 1)) });
-          } else {
-            p.drawSvgPath(d, {
-              ...common,
-              borderColor: color(op.color),
-              borderWidth: op.width,
-              borderOpacity: op.alpha,
-              borderLineCap: LineCapStyle.Round,
-              borderDashArray: op.dash || undefined,
-              borderLineJoin: LineJoinStyle ? LineJoinStyle.Round : undefined
-            });
+      // Tinta: primero subrayadores, después el resto (igual que en pantalla).
+      for (let pass = 0; pass < 2; pass++) {
+        for (const s of strokes) {
+          const isHl = s.t === 'highlighter';
+          if ((pass === 0) !== isHl) continue;
+          const spec = strokeSpec(s);
+          for (const op of spec.ops) {
+            const d = op.svg();
+            if (!d) continue;
+            const common = { x: 0, y: H, scale: K };
+            if (isHl && !dark) common.blendMode = BlendMode.Multiply;
+            if (op.kind === 'fill') {
+              p.drawSvgPath(d, { ...common, color: color(op.color), opacity: Math.min(1, op.alpha * (isHl && !dark ? 1.35 : 1)) * layer.opacity });
+            } else {
+              p.drawSvgPath(d, {
+                ...common,
+                borderColor: color(op.color),
+                borderWidth: op.width,
+                borderOpacity: op.alpha * layer.opacity,
+                borderLineCap: LineCapStyle.Round,
+                borderDashArray: op.dash || undefined,
+                borderLineJoin: LineJoinStyle ? LineJoinStyle.Round : undefined
+              });
+            }
           }
         }
       }

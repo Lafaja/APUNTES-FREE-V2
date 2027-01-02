@@ -153,14 +153,14 @@ export class RadialMenu {
         const t = kit.tool;
         tools.push({ kind: 'kit', id: t, icon: BRUSH_ICONS[t], color: kit[t].colors[kit[t].ci], name: `${BRUSHES[t].name} (activo)`, active: writing });
       } else if (id === 'dashes') {
-        if (kit.tool !== 'highlighter') for (const d of DASHES) outer.push({ kind: 'dash', ds: d.id, name: d.name, active: (k.ds || 'solid') === d.id });
+        if (kit.tool !== 'highlighter') for (const d of DASHES) outer.push({ kind: 'dash', ds: d.id, name: d.name, active: writing && (k.ds || 'solid') === d.id });
       } else if (KIT_TYPES.includes(id)) {
         tools.push({ kind: 'kit', id, icon: BRUSH_ICONS[id], color: kit[id].colors[kit[id].ci], name: BRUSHES[id].name, active: writing && id === kit.tool });
       } else if (id === 'sizes') {
-        k.sizes.forEach((w, i) => outer.push({ kind: 'size', i, w, hl: kit.tool === 'highlighter', active: i === k.si }));
+        k.sizes.forEach((w, i) => outer.push({ kind: 'size', i, w, hl: kit.tool === 'highlighter', active: writing && i === k.si }));
       } else if (id === 'colors') {
         if (kitMode) {
-          k.colors.forEach((c, i) => outer.push({ kind: 'color', i, color: c, active: i === k.ci }));
+          k.colors.forEach((c, i) => outer.push({ kind: 'color', i, color: c, active: writing && i === k.ci }));
         } else {
           const cur = (ed.activePreset()?.c || '').toLowerCase();
           const list = [];
@@ -168,7 +168,7 @@ export class RadialMenu {
             const lc = c.toLowerCase();
             if (lc !== '#ffffff' && !list.includes(lc)) list.push(lc);
           }
-          for (const c of list.slice(0, 16)) outer.push({ kind: 'color', color: c, active: c === cur });
+          for (const c of list.slice(0, 16)) outer.push({ kind: 'color', color: c, active: writing && c === cur });
         }
       } else {
         const t = TOOLS.find(x => x.id === id);

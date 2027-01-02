@@ -530,7 +530,14 @@ export class LassoTool {
     this.held = true;
     viewer.clearOverlay();
     try { navigator.vibrate && navigator.vibrate(12); } catch {}
-    openMenu({ x: this.startClient.x, y: this.startClient.y }, [{ label: 'Pegar aquí', icon: 'clipboard', onClick: () => this.selection.paste(viewer, pageIndex, pt) }], PASTE_MENU);
+    openMenu({ x: this.startClient.x, y: this.startClient.y }, this.pasteItems(viewer, pageIndex, pt), PASTE_MENU);
+  }
+
+  pasteItems(viewer, pageIndex, pt) {
+    return [
+      { label: 'Pegar aquí', icon: 'clipboard', onClick: () => this.selection.paste(viewer, pageIndex, pt) },
+      this.selection.clipboard.capture && !viewer.session.readOnly ? { label: 'Fijar como pósit', icon: 'pin', onClick: () => this.editor.pinCapture(viewer) } : null
+    ];
   }
 
   startTransform(hit, ctx) {
@@ -678,7 +685,7 @@ export class LassoTool {
     // Nada debajo: si hay algo copiado, ofrecer pegar aquí.
     if (this.selection.clipboard) {
       const c = viewer.pageToClient(pageIndex, pt.x, pt.y);
-      openMenu({ x: c.x, y: c.y }, [{ label: 'Pegar aquí', icon: 'clipboard', onClick: () => this.selection.paste(viewer, pageIndex, pt) }], PASTE_MENU);
+      openMenu({ x: c.x, y: c.y }, this.pasteItems(viewer, pageIndex, pt), PASTE_MENU);
       return;
     }
     const other = this.itemAt(fullPage, pt, o => !layerOf(o, session.layers).hidden);

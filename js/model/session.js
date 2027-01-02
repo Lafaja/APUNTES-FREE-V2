@@ -9,6 +9,7 @@ import * as repo from '../core/repo.js';
 import { uid, debounce, cleanName } from '../core/util.js';
 import { normalizeStroke, normalizeImage, strokeBBox, imageBBox, unionRect } from './stroke.js';
 import { normalizeBg } from './paper.js';
+import { MAX_STICKIES, normalizeStickies } from './stickies.js';
 import { MAX_LAYERS, layerOf, newLayer, normalizeLayers, setItemLayer } from './layers.js';
 
 const SAVE_DELAY = 400;
@@ -56,6 +57,8 @@ export class DocSession extends Emitter {
     this.id = node.id;
     this.node = node;
     this.layers = normalizeLayers(node.layers);
+    this.stickies = normalizeStickies(node.stickies);
+    for (const s of this.stickies) repo.pinnedBlobs.add(s.blobId);
     this.pages = new Map(); // pageId -> registro en memoria
     this.loading = new Map(); // pageId -> Promise
     this.dirtyPages = new Set();
@@ -460,6 +463,50 @@ export class DocSession extends Emitter {
     this._scheduleSave();
   }
 
+  // ---------------- Pósits (capturas fijadas sobre la hoja) ----------------
+
+  _setStickies(list) {
+    this.stickies = normalizeStickies(list);
+    if (!this.readOnly) {
+      this.node.stickies = this.stickies;
+      this.nodeDirty = true;
+    }
+    this.emit('stickies', {});
+  }
+
+  /** Añade un pósit (sin id) o devuelve null si no se puede. */
+  addSticky(data) {
+    if (this.readOnly || this.stickies.length >= MAX_STICKIES) return null;
+    const id = uid('n');
+    repo.pinnedBlobs.add(data.blobId);
+    this._setStickies([...this.stickies, { ...data, id }]);
+    this._markChanged();
+    return this.stickies.find(s => s.id === id) || null;
+  }
+
+  /** Mueve, cambia de tamaño o minimiza. En solo lectura cambia lo que se ve, sin guardarlo. */
+  updateSticky(id, patch) {
+    if (!this.stickies.some(s => s.id === id)) return;
+    this._setStickies(this.stickies.map(s => (s.id === id ? { ...s, ...patch } : s)));
+    if (!this.readOnly) this._scheduleSave();
+  }
+
+  /** Quita un pósit. Devuelve la función que lo vuelve a poner (o null si no se pudo quitar). */
+  removeSticky(id) {
+    const index = this.stickies.findIndex(s => s.id === id);
+    if (this.readOnly || index < 0) return null;
+    const gone = this.stickies[index];
+    this._setStickies(this.stickies.filter(s => s.id !== id));
+    this._markChanged();
+    return () => {
+      if (this.stickies.some(s => s.id === id)) return;
+      const list = [...this.stickies];
+      list.splice(index, 0, gone);
+      this._setStickies(list);
+      this._markChanged();
+    };
+  }
+
   // ---------------- Capas (las mismas en todas las páginas) ----------------
 
   /** Capa en la que se escribe. */
@@ -615,6 +662,15 @@ export class DocSession extends Emitter {
   /** Escribe los cambios pendientes. Devuelve true si todo quedó guardado. */
   async flush({ strict = false } = {}) {
     this._scheduleSave.cancel();
+    // Solo lectura = el documento se edita en otra ventana. Aquí no se escribe nunca: esta copia en memoria
+    // es vieja y pisaría lo de la otra (p. ej. quitaría de la lista las páginas que se añadieron allí).
+    if (this.readOnly) {
+      this.dirtyPages.clear();
+      this.deletedPages.clear();
+      this.nodeDirty = false;
+      if (this.saveState !== 'saved') this._setSaveState('saved');
+      return true;
+    }
     if (this._saving) {
       // Esperar al guardado en curso y volver a comprobar.
       try { await this._saving; } catch {}

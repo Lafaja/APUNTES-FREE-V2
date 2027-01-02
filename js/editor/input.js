@@ -115,6 +115,13 @@ export class InputController {
     return { x: pt.x, y: pt.y, p, index: pt.index };
   }
 
+  /** ¿Este toque es la palma? (lápiz escribiendo o recién levantado, o un contacto muy ancho). */
+  isPalm(e) {
+    if (e.pointerType !== 'touch') return false;
+    if (Date.now() < this.penUntil || (this.drawPointer && this.drawPointer.type === 'pen')) return true;
+    return settings.get('penDetected') && Math.max(e.width || 0, e.height || 0) > PALM_SIZE;
+  }
+
   onDown(e) {
     if (e.target && e.target.closest && e.target.closest('button, .add-page-btn, .selection-menu')) return;
     this.stopMomentum();

@@ -43,6 +43,9 @@ Sube el número de versión en `sw.js` (`VERSION`) y en `js/core/version.js`. La
   Botón de páginas → pestaña «Marcadores».
 - **Índice del PDF**: botón de páginas → «Índice del PDF» (si el PDF lo trae). Los enlaces internos
   del PDF se siguen tocando con el dedo (cuando el dedo desplaza) o con Ctrl+clic; aparece «Volver».
+- **Pósits**: con «Captura», marca una zona y elige «Fijar como pósit»: la imagen queda flotando sobre la
+  hoja. Se arrastra, se agranda por la esquina, − la minimiza a una miniatura (tócala para abrirla) y × la
+  quita (con «Deshacer»). Se guarda con el apunte y va en copias y al compartir; no sale al exportar.
 - **Formas perfectas**: al acabar un trazo, deja el lápiz quieto medio segundo y la línea, círculo,
   elipse, rectángulo, triángulo o polígono regular se vuelve perfecto. Se desactiva en Ajustes.
   Sin levantar el lápiz: en una **línea** el primer punto queda fijo y moviendo el lápiz cambias el ángulo

@@ -194,7 +194,7 @@ export class Toolbar {
       const dot = isHl ? Math.max(3, Math.min(16, w * 0.55)) : Math.max(3, Math.min(20, w * 2.6));
       const b = h('button.tool-btn.kit-size', { type: 'button', title: `Grosor ${i + 1} (toca otra vez para cambiarlo)`, dataset: { kitSize: String(i) } },
         h('i', { style: { width: `${isHl ? dot * 1.8 : dot}px`, height: `${dot}px`, borderRadius: isHl ? '3px' : '99px' } }));
-      if (i === k.si) b.classList.add('current');
+      if (ed.tool === 'pen' && i === k.si) b.classList.add('current');
       b.addEventListener('click', () => {
         if (ed.tool === 'pen' && settings.get('kit')[kit.tool].si === i) this.openKitSizePanel(b, i);
         else ed.selectKitSize(i);
@@ -211,7 +211,7 @@ export class Toolbar {
     k.colors.forEach((c, i) => {
       const b = h('button.tool-btn.kit-color', { type: 'button', title: `Color ${i + 1} (toca otra vez para cambiarlo)`, dataset: { kitColor: String(i) } },
         h('span.kit-swatch', { style: { background: c } }));
-      if (i === k.ci) b.classList.add('current');
+      if (ed.tool === 'pen' && i === k.ci) b.classList.add('current');
       b.addEventListener('click', () => {
         if (ed.tool === 'pen' && settings.get('kit')[kit.tool].ci === i) this.openKitColorPanel(b, i);
         else ed.selectKitColor(i);
@@ -273,10 +273,17 @@ export class Toolbar {
   syncActive() {
     const ed = this.editor;
     const activeId = settings.get('activePresetId');
+    const kit = settings.get('kit');
+    const k = kit[kit.tool];
     this.root.querySelectorAll('.tool-btn').forEach(b => {
-      if (b.dataset.kitSize !== undefined || b.dataset.kitColor !== undefined) return; // marcan el hueco elegido, no la herramienta
-    let on = b.dataset.preset ? ed.tool === 'pen' && b.dataset.preset === activeId
-      : b.dataset.kit ? ed.tool === 'pen' && b.dataset.kit === settings.get('kit').tool
+      // Grosor y color solo se marcan mientras se escribe: con goma, lazo, formas… no queda nada elegido.
+      if (b.dataset.kitSize !== undefined || b.dataset.kitColor !== undefined) {
+        const chosen = b.dataset.kitSize !== undefined ? Number(b.dataset.kitSize) === k.si : Number(b.dataset.kitColor) === k.ci;
+        b.classList.toggle('current', ed.tool === 'pen' && chosen);
+        return;
+      }
+      let on = b.dataset.preset ? ed.tool === 'pen' && b.dataset.preset === activeId
+      : b.dataset.kit ? ed.tool === 'pen' && b.dataset.kit === kit.tool
       : b.dataset.tool === ed.tool;
       if (b.dataset.tool === 'symmetry') on = !!ed.symmetry();
       if (b.dataset.tool === 'instruments') on = ed.tool === 'compass' || ed.instrumentsShown();

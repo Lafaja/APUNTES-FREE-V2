@@ -12,6 +12,7 @@ import { settings } from './settings.js';
 import { ZipWriter, ZipReader, blobSink } from './zip.js';
 import { strokeToJSON, normalizeStroke, normalizeImage } from '../model/stroke.js';
 import { normalizeBg } from '../model/paper.js';
+import { stickyBlobIds } from '../model/stickies.js';
 import { uid, cleanName, sanitizeFileName } from './util.js';
 import { flushAllSessions, allSessions } from '../model/session.js';
 import { downloadBlob } from '../export/save.js';
@@ -89,6 +90,7 @@ export async function writeBackup(writer, { docIds = null, onProgress = null, sh
       for (const img of p.images || []) if (img.blobId) blobIds.add(img.blobId);
     }
     if (node.pdf && node.pdf.blobId) blobIds.add(node.pdf.blobId);
+    for (const id of stickyBlobIds(node)) blobIds.add(id);
     await writer.add(`pages/${d.id}.json`, JSON.stringify(pages.map(pageToJSON)));
     const { view, ...clean } = node;
     nodesOut.push(clean);

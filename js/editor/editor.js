@@ -15,6 +15,7 @@ import { Toolbar } from './toolbar.js';
 import { RadialMenu } from './radial.js';
 import { DocSearch } from './search.js';
 import { DocTabs } from './tabs.js';
+import { StickyLayer } from './stickies.js';
 import { importImageFile, loadImage } from '../render/images.js';
 import { cropDialog } from '../dialogs/crop.js';
 import { openLayersPanel } from './layerspanel.js';
@@ -126,7 +127,8 @@ export class Editor {
     const input = new InputController(viewer, this);
     const zoomCtl = this.buildZoomControls(viewer);
     viewer.el.appendChild(zoomCtl.el);
-    const pane = { el, header, title, viewer, input, session, zoomCtl, unsubs: [] };
+    const stickies = new StickyLayer(viewer, input);
+    const pane = { el, header, title, viewer, input, session, zoomCtl, stickies, unsubs: [] };
     closeBtn.addEventListener('click', () => this.closePane(pane));
     swapBtn.addEventListener('click', () => this.swapPanes());
     changeBtn.addEventListener('click', () => this.changePaneDocument(pane));
@@ -308,6 +310,7 @@ export class Editor {
       first = firstId ? await session.getPage(firstId) : null;
     } catch {}
     const node = session.node;
+    pane.stickies.destroy();
     pane.input.destroy();
     pane.viewer.destroy();
     pane.el.remove();
@@ -677,8 +680,7 @@ export class Editor {
   updateFingerButton() {
     const b = $('#btn-ed-finger');
     const draws = fingerDraws();
-    b.innerHTML = icon(draws ? 'pencil' : 'hand');
-    b.classList.toggle('finger-draw', draws);
+    b.innerHTML = icon(draws ? 'fingerDraw' : 'hand');
     b.title = draws ? 'El dedo dibuja (toca para que el dedo solo desplace)' : 'El dedo desplaza y el lápiz escribe (toca para dibujar con el dedo)';
   }
 
@@ -990,7 +992,8 @@ export class Editor {
 
   /**
    * Captura de una zona de la página (herramienta «Captura»): se guarda como imagen en el
-   * portapapeles del lazo, lista para «Pegar aquí» (mantener quieto el lazo o tocar en vacío).
+   * portapapeles del lazo, lista para «Pegar aquí» (mantener quieto el lazo o tocar en vacío), y se
+   * ofrece fijarla como pósit.
    */
   async finishCapture(viewer, pageId, rect, scale) {
     const stop = toast('Capturando…', { duration: 0 });
@@ -1008,10 +1011,12 @@ export class Editor {
         strokes: [],
         images: [{ id: uid('i'), blobId, x: rect.x, y: rect.y, w: rect.w, h: rect.h, rot: 0 }],
         bbox: { minX: rect.x, minY: rect.y, maxX: rect.x + rect.w, maxY: rect.y + rect.h },
-        fromPage: pageId
+        fromPage: pageId,
+        capture: { blobId, w: rect.w, h: rect.h }
       };
       stop();
       this.setTool('lasso');
+      this.offerSticky(viewer, pageId, rect);
       toast('Captura copiada · con el lazo, mantén quieto el lápiz donde quieras pegarla', { type: 'success', duration: 4000 });
     } catch (err) {
       console.error(err);
@@ -1020,6 +1025,30 @@ export class Editor {
     } finally {
       if (canvas) canvas.width = canvas.height = 0;
     }
+  }
+
+  /** Menú junto a la zona recién capturada: fijarla como pósit o quedarse solo con la copia. */
+  offerSticky(viewer, pageId, rect) {
+    const index = viewer.session.pageIndex(pageId);
+    if (viewer.session.readOnly || index < 0) return;
+    const c = viewer.pageToClient(index, rect.x + rect.w / 2, rect.y + rect.h);
+    openMenu({ x: c.x, y: c.y }, [
+      { label: 'Fijar como pósit', icon: 'pin', onClick: () => this.pinCapture(viewer) },
+      { label: 'Solo copiar', icon: 'copy' }
+    ], { armMs: 300 });
+  }
+
+  /** Fija la última captura como pósit en el documento de ese visor y vuelve a la pluma. */
+  pinCapture(viewer) {
+    const cap = this.selection.clipboard && this.selection.clipboard.capture;
+    const pane = this.panes.find(p => p.viewer === viewer);
+    if (!cap || !pane) return;
+    if (!pane.stickies.add(cap)) {
+      toast(viewer.session.readOnly ? 'Este documento está en solo lectura' : 'Ya hay demasiados pósits en este apunte: quita alguno', { type: 'warn' });
+      return;
+    }
+    this.setTool('pen');
+    toast('Pósit fijado · arrástralo donde quieras', { type: 'success' });
   }
 
   /**

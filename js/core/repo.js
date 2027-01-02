@@ -7,6 +7,7 @@
 
 import { run, getAll, getOne, getAllByIndex, S } from './db.js';
 import { uid, sha256Hex, cleanName } from './util.js';
+import { stickyBlobIds } from '../model/stickies.js';
 
 export const MAX_VERSIONS_PER_DOC = 15;
 
@@ -358,10 +359,18 @@ export async function gcBlobs() {
     for (const img of page.images || []) if (img && img.blobId) referenced.add(img.blobId);
   };
   let removed = 0;
-  await run([S.nodes, S.pages, S.pageSnaps, S.blobs, S.pdfText], 'readwrite', st => {
+  const collectNode = n => {
+    if (n && n.pdf && n.pdf.blobId) referenced.add(n.pdf.blobId);
+    for (const id of stickyBlobIds(n)) referenced.add(id);
+  };
+  await run([S.nodes, S.pages, S.versions, S.pageSnaps, S.blobs, S.pdfText], 'readwrite', st => {
+    const versionsReq = st.versions.getAll(); // los pósits de las versiones también cuentan
+    versionsReq.onsuccess = () => {
+      for (const v of versionsReq.result || []) collectNode(v.node);
+    };
     const nodesReq = st.nodes.getAll();
     nodesReq.onsuccess = () => {
-      for (const n of nodesReq.result || []) if (n.pdf && n.pdf.blobId) referenced.add(n.pdf.blobId);
+      for (const n of nodesReq.result || []) collectNode(n);
       const pc = st.pages.openCursor();
       pc.onsuccess = () => {
         const c = pc.result;
@@ -524,6 +533,8 @@ export async function restoreVersion(versionId) {
     // Capas de esa versión (si es anterior a las capas, una sola).
     layers: version.node.layers,
     activeLayer: version.node.activeLayer,
+    // Pósits de esa versión (si aún no los había, se quedan los actuales).
+    stickies: version.node.stickies || current.stickies,
     pages: restoredPages.map(p => ({ id: p.id, w: p.w, h: p.h })),
     updatedAt: now,
     rev: (current.rev || 0) + 1

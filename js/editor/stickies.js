@@ -8,9 +8,11 @@ import { h, iconEl } from '../ui/dom.js';
 import { toast } from '../ui/toast.js';
 
 const PAD = 8; // margen con el borde del visor
-const HEAD_H = 40; // alto de la cabecera (igual que .sticky-head)
-const CHIP = 60; // lado de la miniatura (igual que .sticky-chip)
-const DRAG_PX = 5; // menos que esto es un toque, no un arrastre
+const HEAD_H = 44; // alto de la cabecera (igual que .sticky-head)
+const CHIP = 64; // lado de la miniatura (igual que .sticky-chip)
+const DRAG_PX = 3; // a partir de aquí el pósit sigue al dedo
+const TAP_PX = 8; // en los botones y la miniatura, menos que esto es un toque
+const GLIDE_MS = 110; // cuánto sigue al soltarlo en movimiento
 const KEY_STEP = 16;
 const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 
@@ -57,6 +59,7 @@ export class StickyLayer {
     const c = this.cards.get(id);
     if (!c) return;
     this.cards.delete(id);
+    clearTimeout(c.glideTimer);
     c.el.remove();
     if (c.url) URL.revokeObjectURL(c.url);
   }
@@ -80,13 +83,15 @@ export class StickyLayer {
       if (hadFocus) focusTo.focus({ preventScroll: true });
     };
     min.addEventListener('click', () => setMin(true, chip));
-    chip.addEventListener('click', () => {
-      if (!c.dragged) setMin(false, min);
+    const open = () => setMin(false, min);
+    // Con dedo, lápiz o ratón la abre bindPointer al levantar; aquí solo el teclado (detail 0).
+    chip.addEventListener('click', e => {
+      if (e.detail === 0) open();
     });
     del.addEventListener('click', () => this.remove(id));
     grip.addEventListener('keydown', e => this.onKey(e, c, (dx, dy) => this.place(c, c.box.left + dx, c.box.top + dy)));
     size.addEventListener('keydown', e => this.onKey(e, c, (dx, dy) => this.resize(c, c.box.w + dx + dy)));
-    this.bindPointer(c, size, [min, del]);
+    this.bindPointer(c, size, [min, del], chip, open);
     this.loadImage(c, [img, thumb]);
     return c;
   }
@@ -132,7 +137,7 @@ export class StickyLayer {
   apply(c, box) {
     c.box = box;
     c.el.classList.toggle('min', c.s.min);
-    Object.assign(c.el.style, { left: `${Math.round(box.left)}px`, top: `${Math.round(box.top)}px`, width: `${Math.round(box.w)}px`, height: `${Math.round(box.h)}px` });
+    Object.assign(c.el.style, { transform: `translate3d(${Math.round(box.left)}px, ${Math.round(box.top)}px, 0)`, width: `${Math.round(box.w)}px`, height: `${Math.round(box.h)}px` });
   }
 
   place(c, left, top) {
@@ -162,47 +167,92 @@ export class StickyLayer {
 
   // ---------------- Dedo, lápiz, ratón y teclado ----------------
 
-  bindPointer(c, sizeBtn, buttons) {
+  bindPointer(c, sizeBtn, buttons, chip, open) {
     const { el } = c;
     let g = null; // gesto en curso
     el.addEventListener('pointerdown', e => {
       e.stopPropagation();
-      c.dragged = false;
-      // La palma apoyada al escribir no mueve el pósit.
+      // La palma apoyada al escribir no mueve el pósit (un dedo sí, aunque acabes de levantar el lápiz).
       if (g || (e.pointerType === 'mouse' && e.button !== 0) || this.input.isPalm(e)) return;
       el.style.zIndex = String(++this.top);
-      if (buttons.some(b => b.contains(e.target))) return;
-      g = { id: e.pointerId, x: e.clientX, y: e.clientY, box: c.box, size: sizeBtn.contains(e.target) };
+      this.stopGlide(c);
+      const button = buttons.some(b => b.contains(e.target));
+      const onChip = chip.contains(e.target);
+      g = { id: e.pointerId, x: e.clientX, y: e.clientY, box: c.box, size: sizeBtn.contains(e.target), onChip, slop: button || onChip ? TAP_PX : DRAG_PX, track: [] };
+      // Captura desde el principio: un gesto rápido que sale del pósit no se pierde. En los botones se espera
+      // a que sea un arrastre, porque con la captura el navegador ya no les haría llegar el toque.
+      if (!button) this.capture(el, g.id);
     });
     el.addEventListener('pointermove', e => {
       if (!g || e.pointerId !== g.id) return;
+      if (this.input.penDrawing()) {
+        // El lápiz ha empezado a escribir: lo que movía el pósit era la mano. Vuelve a su sitio.
+        if (c.busy) this.apply(c, g.box);
+        finish();
+        return;
+      }
+      if (!c.busy) {
+        if (Math.hypot(e.clientX - g.x, e.clientY - g.y) < g.slop) return;
+        c.busy = true;
+        el.classList.add('dragging');
+        this.capture(el, g.id);
+      }
       const dx = e.clientX - g.x;
       const dy = e.clientY - g.y;
-      if (!c.busy) {
-        if (Math.hypot(dx, dy) < DRAG_PX) return;
-        c.busy = true;
-        c.dragged = true;
-        el.classList.add('dragging');
-        try { el.setPointerCapture(g.id); } catch {}
-      }
       if (g.size) this.resize(c, g.box.w + (dx + dy / c.s.ar) / 2);
       else this.place(c, g.box.left + dx, g.box.top + dy);
+      g.track.push({ x: e.clientX, y: e.clientY, t: e.timeStamp });
+      if (g.track.length > 12) g.track.shift();
     });
-    const end = e => {
-      if (!g || e.pointerId !== g.id) return;
-      const { size } = g;
+    const finish = () => {
       g = null;
-      if (!c.busy) return;
       c.busy = false;
       el.classList.remove('dragging');
-      this.commit(c, size);
+    };
+    const end = e => {
+      if (!g || e.pointerId !== g.id) return;
+      // Al capturar un dedo, el navegador avisa de que lo «pierde» el elemento tocado (la imagen, la cabecera…)
+      // y ese aviso sube hasta aquí: no es el final del gesto. Solo cuenta si lo pierde el propio pósit.
+      if (e.type === 'lostpointercapture' && e.target !== el) return;
+      const done = g;
+      const moved = c.busy;
+      finish();
+      if (moved) {
+        if (!done.size && e.type === 'pointerup') this.glide(c, done.track, e.timeStamp);
+        this.commit(c, done.size);
+      } else if (done.onChip && e.type === 'pointerup') open();
     };
     for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(t, end);
-    // Antes de empezar a arrastrar aún no hay captura: si sale del pósit sin levantar, se olvida el gesto.
-    el.addEventListener('pointerleave', e => {
-      if (g && !c.busy && e.pointerId === g.id) g = null;
-    });
     for (const t of ['contextmenu', 'dragstart']) el.addEventListener(t, e => e.preventDefault());
+  }
+
+  capture(el, pointerId) {
+    try { el.setPointerCapture(pointerId); } catch {}
+  }
+
+  /** Al soltarlo en movimiento, se desliza un poco más y frena (nunca se sale del visor). */
+  glide(c, track, now) {
+    const last = track[track.length - 1];
+    const first = track.find(p => last && last.t - p.t <= 80);
+    const dt = last && first ? last.t - first.t : 0;
+    if (dt < 8 || now - last.t > 60) return; // parado antes de soltar: se queda justo ahí
+    const v = [(last.x - first.x) / dt, (last.y - first.y) / dt];
+    const speed = Math.hypot(...v);
+    if (speed < 0.3) return;
+    const k = (GLIDE_MS * Math.min(1, 2.5 / speed));
+    c.el.classList.add('gliding');
+    c.glideTimer = setTimeout(() => c.el.classList.remove('gliding'), 300);
+    this.place(c, c.box.left + v[0] * k, c.box.top + v[1] * k);
+  }
+
+  /** Si se coge mientras aún se desliza, se queda donde se ve. */
+  stopGlide(c) {
+    clearTimeout(c.glideTimer);
+    if (!c.el.classList.contains('gliding')) return;
+    const r = c.el.getBoundingClientRect();
+    const o = this.el.getBoundingClientRect();
+    c.el.classList.remove('gliding');
+    this.apply(c, { ...c.box, left: r.left - o.left, top: r.top - o.top });
   }
 
   onKey(e, c, move) {

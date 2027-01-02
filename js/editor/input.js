@@ -115,11 +115,14 @@ export class InputController {
     return { x: pt.x, y: pt.y, p, index: pt.index };
   }
 
-  /** ¿Este toque es la palma? (lápiz escribiendo o recién levantado, o un contacto muy ancho). */
+  penDrawing() {
+    return !!(this.drawPointer && this.drawPointer.type === 'pen');
+  }
+
+  /** ¿Es la palma? Para lo que flota sobre la hoja: más permisivo que al escribir (un pulgar sí vale). */
   isPalm(e) {
     if (e.pointerType !== 'touch') return false;
-    if (Date.now() < this.penUntil || (this.drawPointer && this.drawPointer.type === 'pen')) return true;
-    return settings.get('penDetected') && Math.max(e.width || 0, e.height || 0) > PALM_SIZE;
+    return this.penDrawing() || (settings.get('penDetected') && Math.max(e.width || 0, e.height || 0) > PALM_SIZE * 1.5);
   }
 
   onDown(e) {

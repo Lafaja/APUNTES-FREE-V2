@@ -473,11 +473,13 @@ body.lib-dragging, body.lib-dragging * { cursor: grabbing !important; }
 }
 .tool-btn .tool-size { position: absolute; right: 4px; bottom: 3px; font-size: 9.5px; font-weight: 700; color: var(--text-3); }
 .tool-btn.add-tool { color: var(--text-3); width: 38px; }
-/* Modo por herramientas: huecos de grosor y de color (el elegido lleva un aro) */
+/* Modo por herramientas: huecos de grosor y de color (el elegido lleva una rayita debajo, sin recuadro) */
 .tool-btn.kit-size, .tool-btn.kit-color { width: 38px; }
 .tool-btn.kit-size i { display: block; flex: none; background: var(--text); }
 .kit-swatch { width: 24px; height: 24px; border-radius: 50%; box-shadow: 0 0 0 1.5px var(--border-strong); }
-.tool-btn.kit-size.current, .tool-btn.kit-color.current { background: var(--surface); box-shadow: 0 0 0 2px var(--accent); }
+.tool-btn.kit-size.current::after, .tool-btn.kit-color.current::after {
+  content: ""; position: absolute; left: 50%; bottom: 1px; width: 16px; height: 3px; margin-left: -8px; border-radius: 2px; background: var(--text-2);
+}
 .panel-hint { margin: 8px 0 0; font-size: 12.5px; color: var(--text-3); }
 .tool-btn.disabled { opacity: 0.35; pointer-events: none; }
 @media (hover: hover) and (pointer: fine) {
@@ -634,22 +636,23 @@ body.lib-dragging, body.lib-dragging * { cursor: grabbing !important; }
 /* Pósits: capturas fijadas que flotan sobre la hoja */
 .sticky-layer { position: absolute; inset: 0; z-index: 11; pointer-events: none; overflow: hidden; }
 .sticky {
-  position: absolute; display: flex; flex-direction: column; pointer-events: auto; touch-action: none; user-select: none; -webkit-user-select: none;
-  background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow-2);
+  position: absolute; left: 0; top: 0; will-change: transform; display: flex; flex-direction: column; pointer-events: auto;
+  touch-action: none; user-select: none; -webkit-user-select: none; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow-2);
   overflow: hidden; cursor: grab;
 }
 .sticky.dragging { box-shadow: var(--shadow-3); cursor: grabbing; }
-.sticky-head { flex: none; height: 39px; display: flex; align-items: stretch; background: var(--warning-soft); color: var(--warning); }
+.sticky.gliding { transition: transform 280ms var(--ease-out); }
+.sticky-head { flex: none; height: 43px; display: flex; align-items: stretch; background: var(--warning-soft); color: var(--warning); }
 .sticky-head button { border: 0; padding: 0; background: transparent; color: inherit; display: flex; align-items: center; justify-content: center; }
 .sticky-grip { flex: 1; min-width: 0; cursor: inherit; touch-action: none; }
 .sticky-grip.sticky-grip { justify-content: flex-start; padding-left: 10px; }
-.sticky-btn { flex: none; width: 40px; cursor: pointer; }
+.sticky-btn { flex: none; width: 44px; cursor: pointer; }
 .sticky-head .svg-icon { width: 20px; height: 20px; }
 .sticky-btn:active { background: color-mix(in srgb, var(--warning) 20%, transparent); }
 .sticky-body { flex: 1; min-height: 0; background: #fff; }
 .sticky-img { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
 .sticky-error { padding: 10px; font-size: 13px; color: var(--danger); background: var(--surface); height: 100%; }
-.sticky-size { position: absolute; right: 0; bottom: 0; width: 36px; height: 36px; border: 0; padding: 0; background: transparent; cursor: nwse-resize; touch-action: none; }
+.sticky-size { position: absolute; right: 0; bottom: 0; width: 46px; height: 46px; border: 0; padding: 0; background: transparent; cursor: nwse-resize; touch-action: none; }
 .sticky-size::after {
   content: ""; position: absolute; right: 5px; bottom: 5px; width: 12px; height: 12px;
   border-right: 3px solid var(--warning); border-bottom: 3px solid var(--warning); border-radius: 0 0 5px 0;
